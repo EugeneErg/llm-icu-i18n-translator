@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # dev tools (PHPUnit 12, Pint) need PHP >= 8.3; 8.2 is checked by the syntax job
+        php: ['8.3', '8.4']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: intl, mbstring
+          coverage: pcov
+
+      - uses: ramsey/composer-install@v3
+
+      - name: Code style (Pint)
+        run: composer lint
+
+      - name: Static analysis (PHPStan, level max)
+        run: composer analyse -- --no-progress
+
+      - name: Tests with coverage
+        run: vendor/bin/phpunit --coverage-text --coverage-filter src
+
+  syntax-php82:
+    name: Syntax on PHP 8.2 (minimum supported)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Lint library sources
+        run: find src -name '*.php' -print0 | xargs -0 -n1 php -l
