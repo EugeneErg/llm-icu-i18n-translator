@@ -818,7 +818,17 @@
                 "countOf": "self",
                 "isNull": "self",
                 "isTrue": "self",
-                "isFalse": "self"
+                "isFalse": "self",
+                "isList": "self",
+                "isEmpty": "self",
+                "containsEqual": "self",
+                "containsIdentical": "self",
+                "greaterThan": "self",
+                "lessThan": "self",
+                "stringStartsWith": "self",
+                "stringEndsWith": "self",
+                "fileExists": "self",
+                "directoryExists": "self"
             }
         },
         "php_unit_test_class_requires_covers": false,
