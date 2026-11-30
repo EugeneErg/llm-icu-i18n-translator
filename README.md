@@ -103,7 +103,9 @@ var_dump($translator->translate(['You have ', new Variable(0), ' new messages'],
 ```
 
 Small models (under 3B parameters) translate poorly and lose placeholders more often; the checks catch that, but
-expect more retries.
+expect more retries. Placeholders survive in mid-size models too, but instructions such as the form of address are
+followed less reliably: in our run Claude Haiku mixed "ты" and the infinitive where Claude Sonnet did not. For
+production translations use a strong model.
 
 ## Development
 
