@@ -25,10 +25,10 @@ final class CliTest extends TestCase
         $runner = $this->createMock(ProcessRunnerInterface::class);
         $runner->expects($this->once())
             ->method('run')
-            ->with(['claude', '-p'], "rules\n\ntask", 60.0)
+            ->with(['claude', '-p'], "rules\n\ntask", 60.0, '/tmp')
             ->willReturn(new ProcessResult(0, 'answer', ''));
 
-        $this->assertSame('answer', (new Cli(['claude', '-p'], 60.0, $runner))->completeText(new Prompt('rules', 'task')));
+        $this->assertSame('answer', (new Cli(['claude', '-p'], 60.0, $runner, '/tmp'))->completeText(new Prompt('rules', 'task')));
     }
 
     #[Test]

@@ -38,6 +38,14 @@ final class ProcRunnerTest extends TestCase
     }
 
     #[Test]
+    public function itRunsInTheGivenDirectory(): void
+    {
+        $directory = (string) realpath(sys_get_temp_dir());
+
+        $this->assertSame($directory, (new ProcRunner())->run([PHP_BINARY, '-r', 'echo getcwd();'], '', 30.0, $directory)->output);
+    }
+
+    #[Test]
     public function exitCodeAndErrorsAreReturned(): void
     {
         $result = (new ProcRunner())->run([PHP_BINARY, '-r', 'fwrite(STDERR, "bad"); exit(3);'], '', 30.0);

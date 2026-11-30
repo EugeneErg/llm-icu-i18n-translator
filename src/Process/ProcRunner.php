@@ -15,9 +15,9 @@ use function strlen;
  */
 final readonly class ProcRunner implements ProcessRunnerInterface
 {
-    public function run(array $command, string $input, float $timeoutSeconds): ProcessResult
+    public function run(array $command, string $input, float $timeoutSeconds, string|null $workingDirectory = null): ProcessResult
     {
-        $process = @proc_open($command, [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+        $process = @proc_open($command, [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, $workingDirectory);
 
         if (!is_resource($process)) {
             throw new TransportException("Cannot start {$command[0]}.");
