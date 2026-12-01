@@ -22,7 +22,7 @@ LlmTranslator ── StructuredCompletionInterface ──┬─ OpenAiCompatible
 composer require eugene-erg/llm-icu-i18n-translator
 ```
 
-Requires PHP 8.2+, `ext-intl`, `eugene-erg/icu-i18n-translator` ^2.0 and any PSR-18 HTTP client for HTTP transports.
+Requires PHP 8.2+, `ext-intl`, `eugene-erg/icu-i18n-translator` ^3.2 and any PSR-18 HTTP client for HTTP transports.
 
 ## Usage
 
@@ -90,6 +90,22 @@ Put it into the translator alone or as one of the providers of a `ProviderChain`
   rate limits and overloads (429, 5xx, 529, honouring `Retry-After`), see `RetryPolicy`.
 - Texts without letters (`{{0}} %`, `42`) are not sent at all.
 - A text that already contains `{{N}}` cannot be told from a variable and is refused (`UntranslatableTextException`).
+
+## Whole messages
+
+`LlmTranslator` is also a `MessageTranslatorInterface` provider: for files and `translateMessage()` the translator
+sends whole ICU messages, and the model writes every plural form and select branch at once, agreed with the
+target language. Russian gets `one`, `few`, `many` and `other` for an English `one`/`other`; the prompt lists the
+categories of the target language with sample numbers (CLDR, from php-intl), and the ordinal ones when a message
+uses `selectordinal`.
+
+- Messages travel as JSON with ids and their context; the answer has a JSON Schema of its own.
+- An answer that is not a valid ICU message, is empty or comes twice is left out; the missing ones are asked
+  once more in one request.
+- What is still missing is left to the translator: it checks every answer against the original (the same
+  arguments and selectors, the plural forms of the language) and translates the rest variant by variant, as above.
+
+Nothing to configure: registering `LlmTranslator` as a provider enables both paths.
 
 ## Trying it with a local model
 

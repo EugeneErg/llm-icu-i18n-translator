@@ -1,0 +1,164 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
+use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
+use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
+use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
+use EugeneErg\LlmIcuI18nTranslator\LlmTranslator;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Tests\Fakes\FakeModel;
+
+use function count;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * Whole ICU messages: one request per chunk, answers that are not messages asked again once.
+ *
+ * @internal
+ */
+final class MessageTranslationTest extends TestCase
+{
+    private const POSTS = '{count, plural, one {# post} other {# posts}}';
+
+    private const POSTS_RU = '{count, plural, one {# пост} few {# поста} many {# постов} other {# поста}}';
+
+    /**
+     * @return list<array{id: string, message: string, context?: string}>
+     */
+    private static function messages(Prompt $prompt): array
+    {
+        /** @var array{messages: list<array{id: string, message: string, context?: string}>} $data */
+        $data = json_decode(substr($prompt->user, (int) strpos($prompt->user, '{"messages"')), true, flags: JSON_THROW_ON_ERROR);
+
+        return $data['messages'];
+    }
+
+    /**
+     * @param array<string, string> $answers message => translation
+     */
+    private static function answering(array $answers): FakeModel
+    {
+        return new FakeModel(static fn (Prompt $prompt): array => ['translations' => array_map(
+            static fn (array $item): array => ['id' => $item['id'], 'message' => $answers[$item['message']] ?? $item['message']],
+            self::messages($prompt),
+        )]);
+    }
+
+    #[Test]
+    public function itIsAProviderOfMessages(): void
+    {
+        $this->assertContains(MessageTranslatorInterface::class, class_implements(LlmTranslator::class));
+    }
+
+    #[Test]
+    public function messagesGoInOneRequestWithTheirContext(): void
+    {
+        $model = self::answering([self::POSTS => self::POSTS_RU, 'Hello' => 'Привет']);
+
+        $result = (new LlmTranslator($model))->translateMessages(
+            ['m1' => new SourceMessage(self::POSTS, 'blog'), 'm2' => new SourceMessage('Hello')],
+            'en',
+            'ru',
+        );
+
+        $this->assertSame(['m1' => self::POSTS_RU, 'm2' => 'Привет'], $result);
+        $this->assertCount(1, $model->requests);
+        $this->assertSame('messages', $model->requests[0]['schema']->name);
+        $this->assertSame(
+            [['id' => 'm1', 'message' => self::POSTS, 'context' => 'blog'], ['id' => 'm2', 'message' => 'Hello']],
+            self::messages($model->requests[0]['prompt']),
+        );
+        $this->assertStringContainsString('Plural categories of Russian (ru), with numbers that fall into each: one (1, 21, 31', $model->requests[0]['prompt']->system);
+        $this->assertStringNotContainsString('Ordinal', $model->requests[0]['prompt']->system);
+    }
+
+    #[Test]
+    public function ordinalCategoriesAreGivenWhenAMessageNeedsThem(): void
+    {
+        $model = self::answering([]);
+
+        (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage('{n, selectordinal, one {#st} other {#th}}')], 'en', 'en_GB');
+
+        $this->assertStringContainsString('Ordinal (selectordinal) categories of English (United Kingdom) (en_GB): one (1, 21', $model->requests[0]['prompt']->system);
+    }
+
+    #[Test]
+    public function badAnswersAreAskedAgainOnceAndThenLeftOut(): void
+    {
+        $model = new FakeModel(static function (Prompt $prompt): array {
+            $messages = self::messages($prompt);
+
+            if (count($messages) === 2) { // the second request: only what was missing
+                return ['translations' => [['id' => 'm2', 'message' => 'Пока'], ['id' => 'm3', 'message' => '{broken']]];
+            }
+
+            return ['translations' => [
+                ['id' => 'm1', 'message' => 'Привет'],
+                ['id' => 'm2', 'message' => '{unclosed'],
+                ['id' => 'm3', 'message' => 'дважды'],
+                ['id' => 'm3', 'message' => 'дважды снова'],
+                ['id' => 'm9', 'message' => 'unknown id'],
+                ['id' => 4, 'message' => 'not a string id'],
+                'not an object',
+            ]];
+        });
+
+        $result = (new LlmTranslator($model))->translateMessages(
+            ['m1' => new SourceMessage('Hello'), 'm2' => new SourceMessage('Bye'), 'm3' => new SourceMessage('Twice')],
+            'en',
+            'ru',
+        );
+
+        $this->assertSame(['m1' => 'Привет', 'm2' => 'Пока'], $result);
+        $this->assertCount(2, $model->requests);
+        $this->assertSame(['m2', 'm3'], array_column(self::messages($model->requests[1]['prompt']), 'id'));
+    }
+
+    #[Test]
+    public function answerThatIsNotJsonCountsAsNothing(): void
+    {
+        $model = new FakeModel(static fn (): array => throw new InvalidResponseException('not JSON'));
+
+        $this->assertSame([], (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage('Hello')], 'en', 'ru'));
+        $this->assertCount(2, $model->requests);
+    }
+
+    #[Test]
+    public function emptyAnswerIsNotATranslation(): void
+    {
+        $model = new FakeModel(static fn (Prompt $prompt): array => ['translations' => [['id' => 'm1', 'message' => ' ']]]);
+
+        $this->assertSame([], (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage('Hello')], 'en', 'ru'));
+    }
+
+    #[Test]
+    public function largeSetsAreSplitIntoChunks(): void
+    {
+        $model = self::answering([]);
+        $messages = [];
+
+        for ($i = 1; $i <= 5; ++$i) {
+            $messages['m' . $i] = new SourceMessage('Message ' . $i);
+        }
+
+        $result = (new LlmTranslator($model, maxBatchTexts: 2))->translateMessages($messages, 'en', 'ru');
+
+        $this->assertCount(5, $result);
+        $this->assertSame([2, 2, 1], array_map(static fn (array $request): int => count(self::messages($request['prompt'])), $model->requests));
+    }
+
+    #[Test]
+    public function nothingToTranslateMeansNoRequest(): void
+    {
+        $model = self::answering([]);
+
+        $this->assertSame([], (new LlmTranslator($model))->translateMessages([], 'en', 'ru'));
+        $this->assertSame([], $model->requests);
+    }
+}
