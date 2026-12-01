@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace EugeneErg\LlmIcuI18nTranslator;
 
 use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
 use EugeneErg\LlmIcuI18nTranslator\Completion\StructuredCompletionInterface;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
@@ -13,7 +15,9 @@ use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\UntranslatableTextException;
 use EugeneErg\LlmIcuI18nTranslator\Translation\PatternCodec;
 use EugeneErg\LlmIcuI18nTranslator\Translation\Prompts;
+use IntlException;
 use Locale;
+use MessageFormatter;
 
 use function count;
 use function in_array;
@@ -28,8 +32,13 @@ use function is_string;
  * checked (all placeholders kept, nothing empty); a text that fails is asked
  * again on its own, and only if that fails too the call throws — so the
  * translator's ProviderChain can move on to the next provider.
+ *
+ * Whole ICU messages (files, translateMessage()) go the same way: one request per
+ * chunk, every plural form of the target language at once. An answer that is not
+ * a valid ICU message is asked again once; what still fails is left out, and the
+ * translator checks the rest against the original and falls back to its variants.
  */
-final readonly class LlmTranslator implements BatchTranslatorInterface
+final readonly class LlmTranslator implements BatchTranslatorInterface, MessageTranslatorInterface
 {
     private Prompts $prompts;
 
@@ -76,6 +85,17 @@ final readonly class LlmTranslator implements BatchTranslatorInterface
         $locale = (string) Locale::canonicalize(trim($code));
 
         return preg_match('/^[a-z]{2,3}(?:_[A-Za-z0-9]+)*$/', $locale) === 1 ? $locale : '';
+    }
+
+    private static function isMessage(string $message, string $locale): bool
+    {
+        try {
+            new MessageFormatter($locale, $message);
+        } catch (IntlException) {
+            return false;
+        }
+
+        return trim($message) !== '';
     }
 
     /**
@@ -129,6 +149,34 @@ final readonly class LlmTranslator implements BatchTranslatorInterface
     }
 
     /**
+     * @param array<string, SourceMessage> $messages
+     *
+     * @return array<string, string>
+     *
+     * @throws TransportException
+     */
+    public function translateMessages(array $messages, string $fromLocale, string $toLocale): array
+    {
+        $result = [];
+        $texts = array_map(static fn (SourceMessage $message): string => $message->message, $messages);
+
+        foreach ($this->chunks($texts) as $chunk) {
+            $batch = array_intersect_key($messages, $chunk);
+            $translated = $this->askMessages($batch, $fromLocale, $toLocale);
+            $missing = array_diff_key($batch, $translated);
+
+            if ($missing !== []) {
+                // asked once more, only for what is missing: a bad answer must not cost the rest
+                $translated += $this->askMessages($missing, $fromLocale, $toLocale);
+            }
+
+            $result += $translated;
+        }
+
+        return $result;
+    }
+
+    /**
      * @throws InvalidResponseException
      * @throws TransportException
      * @throws UntranslatableTextException
@@ -174,9 +222,11 @@ final readonly class LlmTranslator implements BatchTranslatorInterface
     }
 
     /**
-     * @param array<int, string> $texts
+     * @template TKey of array-key
      *
-     * @return list<array<int, string>>
+     * @param array<TKey, string> $texts
+     *
+     * @return list<array<TKey, string>>
      */
     private function chunks(array $texts): array
     {
@@ -248,6 +298,50 @@ final readonly class LlmTranslator implements BatchTranslatorInterface
                 $result[$id] = PatternCodec::decode($text, $patterns[$id]);
             } catch (InvalidResponseException) {
                 // left out: asked again on its own
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Answers that are ICU messages, by id; ids that are missing, duplicated or not a message are left out.
+     *
+     * @param array<string, SourceMessage> $messages
+     *
+     * @return array<string, string>
+     *
+     * @throws TransportException
+     */
+    private function askMessages(array $messages, string $fromLocale, string $toLocale): array
+    {
+        try {
+            $answer = $this->model->completeJson($this->prompts->messages($messages, $fromLocale, $toLocale), Prompts::messagesSchema());
+        } catch (InvalidResponseException) {
+            return [];
+        }
+
+        $result = [];
+        $seen = [];
+
+        foreach (is_array($answer['translations'] ?? null) ? $answer['translations'] : [] as $item) {
+            $id = is_array($item) ? ($item['id'] ?? null) : null;
+            $message = is_array($item) ? ($item['message'] ?? null) : null;
+
+            if (!is_string($id) || !is_string($message) || !isset($messages[$id])) {
+                continue;
+            }
+
+            if (isset($seen[$id])) {
+                unset($result[$id]); // two answers for one message: trust neither
+
+                continue;
+            }
+
+            $seen[$id] = true;
+
+            if (self::isMessage($message, $toLocale)) {
+                $result[$id] = $message;
             }
         }
 
