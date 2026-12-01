@@ -29,11 +29,11 @@ final class MessageTranslationTest extends TestCase
     private const POSTS_RU = '{count, plural, one {# пост} few {# поста} many {# постов} other {# поста}}';
 
     /**
-     * @return list<array{id: string, message: string, context?: string}>
+     * @return list<array{id: string, message: string, context?: string, note?: string}>
      */
     private static function messages(Prompt $prompt): array
     {
-        /** @var array{messages: list<array{id: string, message: string, context?: string}>} $data */
+        /** @var array{messages: list<array{id: string, message: string, context?: string, note?: string}>} $data */
         $data = json_decode(substr($prompt->user, (int) strpos($prompt->user, '{"messages"')), true, flags: JSON_THROW_ON_ERROR);
 
         return $data['messages'];
@@ -62,7 +62,7 @@ final class MessageTranslationTest extends TestCase
         $model = self::answering([self::POSTS => self::POSTS_RU, 'Hello' => 'Привет']);
 
         $result = (new LlmTranslator($model))->translateMessages(
-            ['m1' => new SourceMessage(self::POSTS, 'blog'), 'm2' => new SourceMessage('Hello')],
+            ['m1' => new SourceMessage(self::POSTS, 'blog', 'Under a post'), 'm2' => new SourceMessage('Hello', '', '')],
             'en',
             'ru',
         );
@@ -71,7 +71,7 @@ final class MessageTranslationTest extends TestCase
         $this->assertCount(1, $model->requests);
         $this->assertSame('messages', $model->requests[0]['schema']->name);
         $this->assertSame(
-            [['id' => 'm1', 'message' => self::POSTS, 'context' => 'blog'], ['id' => 'm2', 'message' => 'Hello']],
+            [['id' => 'm1', 'message' => self::POSTS, 'context' => 'blog', 'note' => 'Under a post'], ['id' => 'm2', 'message' => 'Hello']],
             self::messages($model->requests[0]['prompt']),
         );
         $this->assertStringContainsString('Plural categories of Russian (ru), with numbers that fall into each: one (1, 21, 31', $model->requests[0]['prompt']->system);
