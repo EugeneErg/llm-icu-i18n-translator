@@ -22,7 +22,7 @@ LlmTranslator ── StructuredCompletionInterface ──┬─ OpenAiCompatible
 composer require eugene-erg/llm-icu-i18n-translator
 ```
 
-Requires PHP 8.2+, `ext-intl`, `eugene-erg/icu-i18n-translator` ^3.2 and any PSR-18 HTTP client for HTTP transports.
+Requires PHP 8.2+, `ext-intl`, `eugene-erg/icu-i18n-translator` ^4.0 and any PSR-18 HTTP client for HTTP transports.
 
 ## Usage
 
@@ -99,7 +99,8 @@ target language. Russian gets `one`, `few`, `many` and `other` for an English `o
 categories of the target language with sample numbers (CLDR, from php-intl), and the ordinal ones when a message
 uses `selectordinal`.
 
-- Messages travel as JSON with ids and their context; the answer has a JSON Schema of its own.
+- Messages travel as JSON with ids, their context and the note the file has for a translator (PO `#.`, XLIFF
+  `<note>`, a String Catalog comment); the answer has a JSON Schema of its own.
 - An answer that is not a valid ICU message, is empty or comes twice is left out; the missing ones are asked
   once more in one request.
 - What is still missing is left to the translator: it checks every answer against the original (the same

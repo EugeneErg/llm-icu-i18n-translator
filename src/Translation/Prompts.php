@@ -164,6 +164,10 @@ final readonly class Prompts
                 $item['context'] = $message->context;
             }
 
+            if ($message->note !== null && $message->note !== '') {
+                $item['note'] = $message->note;
+            }
+
             $items[] = $item;
             $ordinal = $ordinal || str_contains($message->message, 'selectordinal');
         }
@@ -178,7 +182,7 @@ final readonly class Prompts
 
         return new Prompt(
             $this->withInstructions($task),
-            "Translate these messages (context says where a message is used) and answer with each translated whole, under the same id:\n"
+            "Translate these messages (context says where a message is used, note is what its author explains to a translator) and answer with each translated whole, under the same id:\n"
             . self::json(['messages' => $items]),
         );
     }
