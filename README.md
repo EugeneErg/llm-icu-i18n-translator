@@ -132,6 +132,14 @@ composer fix      # apply the code style
 composer coverage
 ```
 
+## Supported versions
+
+| Version | Since | Bug fixes | Security fixes |
+|---|---|---|---|
+| 1.x — LTS | 2026-11-30 | until 2.0 | until 2028-11-30 |
+
+What the rows promise, and how to report a vulnerability: the [support policy](https://github.com/EugeneErg/.github/blob/main/SUPPORT.md) and the [security policy](https://github.com/EugeneErg/.github/blob/main/SECURITY.md).
+
 ## License
 
 MIT
