@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use Closure;
 use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
 use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
@@ -11,6 +12,7 @@ use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\UntranslatableTextException;
 use EugeneErg\LlmIcuI18nTranslator\LlmTranslator;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Tests\Fakes\FakeModel;
@@ -118,9 +120,43 @@ final class LlmTranslatorTest extends TestCase
             : []]);
 
         $this->expectException(InvalidResponseException::class);
-        $this->expectExceptionMessage('no valid translation of "b"');
+        $this->expectExceptionMessage('The model gave no valid translation of "b": the answer has no translation under its id 1. The answer: "{"translations":[]}"');
 
         (new LlmTranslator($model))->translateBatch([['a'], ['b']], 'en', 'ru');
+    }
+
+    /**
+     * @param Closure(Prompt): array<mixed> $answer
+     */
+    #[DataProvider('provideTheFailureSaysWhyTheAnswerWasNotTakenCases')]
+    #[Test]
+    public function theFailureSaysWhyTheAnswerWasNotTaken(Closure $answer, string $message): void
+    {
+        $this->expectException(InvalidResponseException::class);
+        $this->expectExceptionMessage($message);
+
+        (new LlmTranslator(new FakeModel($answer)))->translate(['Hello, ', new Variable(0)], 'en', 'ru');
+    }
+
+    /**
+     * @return iterable<string, array{Closure(Prompt): array<mixed>, string}>
+     */
+    public static function provideTheFailureSaysWhyTheAnswerWasNotTakenCases(): iterable
+    {
+        yield 'a changed placeholder' => [
+            static fn (Prompt $prompt): array => ['translations' => [['id' => 0, 'text' => 'Привет, {0}']]],
+            'The model gave no valid translation of "Hello, {{0}}": The placeholders of "Hello, {{0}}" were changed in "Привет, {0}".',
+        ];
+
+        yield 'two translations' => [
+            static fn (Prompt $prompt): array => ['translations' => [['id' => 0, 'text' => 'Привет, {{0}}'], ['id' => 0, 'text' => 'Здравствуй, {{0}}']]],
+            'The model gave no valid translation of "Hello, {{0}}": the answer has two translations of it.',
+        ];
+
+        yield 'no answer at all' => [
+            static fn (Prompt $prompt): array => throw new InvalidResponseException('The answer is not what was asked: it has no JSON object. The answer: "Sorry"'),
+            'The model gave no valid translation of "Hello, {{0}}": The answer is not what was asked: it has no JSON object. The answer: "Sorry"',
+        ];
     }
 
     #[Test]

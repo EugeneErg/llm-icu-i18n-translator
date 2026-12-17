@@ -40,6 +40,42 @@ final class PromptedJsonTest extends TestCase
         yield 'code fence' => ["```json\n{\"a\": \"{b}\"}\n```"];
 
         yield 'words around' => ["Sure! Here it is:\n{\"a\": \"{b}\"}\nHope it helps."];
+
+        // a placeholder is braces: a model that speaks of it before or after the object must not lose the object
+        yield 'braces in the words before' => ["The placeholder {{0}} stays as is.\n```json\n{\"a\": \"{b}\"}\n```"];
+
+        yield 'braces in the words after' => ["{\"a\": \"{b}\"}\nNote: {{0}} is code, and } closes nothing."];
+    }
+
+    #[Test]
+    public function quotesAndBracesInItsStringsAreText(): void
+    {
+        $this->assertSame(['a' => '"}{"'], (new PromptedJson(new FakeTextModel('{"a": "\\"}{\\""} and more }')))->completeJson(new Prompt('s', 'u'), self::schema()));
+    }
+
+    #[Test]
+    public function theObjectIsTheOneWithTheKeysTheSchemaRequires(): void
+    {
+        $schema = new JsonSchema('thing', ['type' => 'object', 'required' => ['a']]);
+        $answer = 'For example {"id": 1}; the answer: {"a": "{b}"}';
+
+        $this->assertSame(['a' => '{b}'], (new PromptedJson(new FakeTextModel($answer)))->completeJson(new Prompt('s', 'u'), $schema));
+    }
+
+    #[Test]
+    public function theFailureSaysWhatTheModelAnswered(): void
+    {
+        $schema = new JsonSchema('thing', ['type' => 'object', 'required' => ['a']]);
+
+        try {
+            (new PromptedJson(new FakeTextModel('{"b": 1} ' . str_repeat('x', 400))))->completeJson(new Prompt('s', 'u'), $schema);
+            self::fail('expected an exception');
+        } catch (InvalidResponseException $exception) {
+            $this->assertSame(
+                'The answer is not what was asked: its object has not the keys a. The answer: "{"b": 1} ' . str_repeat('x', 291) . '…"',
+                $exception->getMessage(),
+            );
+        }
     }
 
     #[DataProvider('provideAnAnswerWithoutAnObjectFailsCases')]
@@ -61,6 +97,8 @@ final class PromptedJsonTest extends TestCase
         yield 'reversed braces' => ['} oops {'];
 
         yield 'not json' => ['{a: 1}'];
+
+        yield 'not closed' => ['{"a": "b"'];
     }
 
     #[Test]
