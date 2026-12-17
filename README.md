@@ -54,6 +54,11 @@ use EugeneErg\LlmIcuI18nTranslator\Completion\PromptedJson;
 $translator = new LlmTranslator(new PromptedJson(new OpenAiCompatible($http, 'http://localhost:8080/v1', 'local')));
 ```
 
+The schema goes into the prompt, and the answer is read as text: its JSON object is the first in it that is valid
+JSON and has the keys the schema requires — code fences and words around it are dropped, braces in those words too
+(a model that writes "{{0}} stays as is" before its object). A text the model gives no valid translation of fails
+with what was wrong and what the model answered.
+
 ### Command-line tools
 
 The tool reads the prompt from stdin and prints the answer. It is run without a shell, and it signs in on its own,
