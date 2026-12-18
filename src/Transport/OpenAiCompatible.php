@@ -9,13 +9,18 @@ use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
 use EugeneErg\LlmIcuI18nTranslator\Completion\StructuredCompletionInterface;
 use EugeneErg\LlmIcuI18nTranslator\Completion\TextCompletionInterface;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
+use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\Http\HttpJsonClient;
 use JsonException;
 
 use function is_array;
+use function is_scalar;
 use function is_string;
+use function json_encode;
 
 use const JSON_THROW_ON_ERROR;
+use const JSON_UNESCAPED_SLASHES;
+use const JSON_UNESCAPED_UNICODE;
 
 /**
  * The Chat Completions API: OpenAI and every server that copies it — OpenRouter,
@@ -38,6 +43,20 @@ final readonly class OpenAiCompatible implements StructuredCompletionInterface, 
         private string|null $apiKey = null,
         private array $options = [],
     ) {
+    }
+
+    /**
+     * The message of an error in an answer: {"message": …, "code": …} or a string.
+     */
+    private static function error(mixed $error): string
+    {
+        if (is_array($error)) {
+            $message = is_string($error['message'] ?? null) ? $error['message'] : json_encode($error, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+
+            return (string) $message . (is_scalar($error['code'] ?? null) ? ' (' . $error['code'] . ')' : '');
+        }
+
+        return is_scalar($error) ? (string) $error : 'unknown';
     }
 
     public function completeText(Prompt $prompt): string
@@ -86,17 +105,28 @@ final readonly class OpenAiCompatible implements StructuredCompletionInterface, 
         );
         $choice = is_array($answer['choices'] ?? null) && is_array($answer['choices'][0] ?? null) ? $answer['choices'][0] : [];
         $message = is_array($choice['message'] ?? null) ? $choice['message'] : [];
+        $finish = is_string($choice['finish_reason'] ?? null) ? $choice['finish_reason'] : null;
+
+        // a provider that failed after its headers: OpenRouter answers 200 with the error in the body, alone or
+        // beside the part of the answer that was made
+        foreach ([$answer['error'] ?? null, $choice['error'] ?? null] as $error) {
+            if ($error !== null) {
+                throw new TransportException('The provider failed: ' . self::error($error));
+            }
+        }
 
         if (is_string($message['refusal'] ?? null) && $message['refusal'] !== '') {
             throw new InvalidResponseException('The model refused: ' . $message['refusal']);
         }
 
-        if (!is_string($message['content'] ?? null)) {
-            throw new InvalidResponseException('The answer has no message content.');
+        // before the content: a model that reasons can spend the whole limit on its reasoning and write nothing
+        if ($finish === 'length') {
+            throw new InvalidResponseException('The answer was cut off by the token limit; send smaller batches or raise max_tokens.');
         }
 
-        if (($choice['finish_reason'] ?? null) === 'length') {
-            throw new InvalidResponseException('The answer was cut off by the token limit; send smaller batches or raise max_tokens.');
+        if (!is_string($message['content'] ?? null) || $message['content'] === '') {
+            // a model warming up answers with nothing; another model or a later try does
+            throw new InvalidResponseException('The answer has no message content (finish reason: ' . ($finish ?? 'none') . ').');
         }
 
         return $message['content'];

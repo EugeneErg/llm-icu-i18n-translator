@@ -7,6 +7,7 @@ namespace Tests\Transport;
 use EugeneErg\LlmIcuI18nTranslator\Completion\JsonSchema;
 use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
+use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\Http\HttpJsonClient;
 use EugeneErg\LlmIcuI18nTranslator\Http\RetryPolicy;
 use EugeneErg\LlmIcuI18nTranslator\Transport\OpenAiCompatible;
@@ -80,6 +81,42 @@ final class OpenAiCompatibleTest extends TestCase
     /**
      * @param array<mixed> $answer
      */
+    #[DataProvider('provideAProviderThatFailedInAnAnswerIsATransportErrorCases')]
+    #[Test]
+    public function aProviderThatFailedInAnAnswerIsATransportError(array $answer, string $message): void
+    {
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessage($message);
+
+        self::transport(new FakeHttpClient([FakeHttpClient::json($answer)]))->completeText(new Prompt('', 'x'));
+    }
+
+    /**
+     * @return iterable<string, array{array<mixed>, string}>
+     */
+    public static function provideAProviderThatFailedInAnAnswerIsATransportErrorCases(): iterable
+    {
+        // OpenRouter: the provider failed after its headers, the body has only the error
+        yield 'error alone' => [['id' => 'gen-1', 'error' => ['code' => 502, 'message' => 'Provider returned error']], 'The provider failed: Provider returned error (502)'];
+
+        // the generation broke off: a part of the answer, and the error beside it
+        yield 'error in the choice' => [
+            ['choices' => [['message' => ['content' => '{"tra'], 'finish_reason' => 'error', 'error' => ['code' => 'server_error', 'message' => 'Upstream reset']]]],
+            'The provider failed: Upstream reset (server_error)',
+        ];
+
+        yield 'error as a string' => [['error' => 'overloaded'], 'The provider failed: overloaded'];
+
+        yield 'error without a message' => [['error' => ['type' => 'x']], 'The provider failed: {"type":"x"}'];
+
+        yield 'error of no shape' => [['error' => ['x']], 'The provider failed: ["x"]'];
+
+        yield 'error not text' => [['error' => true], 'The provider failed: 1'];
+    }
+
+    /**
+     * @param array<mixed> $answer
+     */
     #[DataProvider('provideBadAnswersAreInvalidResponsesCases')]
     #[Test]
     public function badAnswersAreInvalidResponses(array $answer, string $message): void
@@ -97,9 +134,13 @@ final class OpenAiCompatibleTest extends TestCase
     {
         yield 'refusal' => [['choices' => [['message' => ['content' => null, 'refusal' => 'No.']]]], 'The model refused: No.'];
 
-        yield 'no choices' => [['error' => 'x'], 'no message content'];
+        yield 'no choices' => [['id' => 'gen-1'], 'The answer has no message content (finish reason: none).'];
+
+        yield 'empty content' => [['choices' => [['message' => ['content' => ''], 'finish_reason' => 'stop']]], 'The answer has no message content (finish reason: stop).'];
 
         yield 'cut off' => [['choices' => [['message' => ['content' => '{"a":'], 'finish_reason' => 'length']]], 'cut off by the token limit'];
+
+        yield 'reasoning spent the limit' => [['choices' => [['message' => ['content' => null, 'reasoning' => '…'], 'finish_reason' => 'length']]], 'cut off by the token limit'];
 
         yield 'not json' => [self::answer('{"a":'), 'invalid JSON'];
 
