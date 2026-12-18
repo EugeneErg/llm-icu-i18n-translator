@@ -93,6 +93,11 @@ Put it into the translator alone or as one of the providers of a `ProviderChain`
 - A text that fails the check is asked again on its own; if it fails again, the call throws and a `ProviderChain`
   moves on to the next provider. A network error is not retried by the translator: the HTTP client already retried
   rate limits and overloads (429, 5xx, 529, honouring `Retry-After`), see `RetryPolicy`.
+- A provider that failed after answering 200 (OpenRouter puts the error in the body, alone or beside a part of the
+  answer) is a `TransportException` with its message, like a network error: not asked again text by text. An answer
+  with no content says its finish reason; one cut off by the token limit — a reasoning model can spend it all on its
+  reasoning and write nothing — says so.
+- The call that fails says why: what was wrong with the answer, and what the model answered.
 - Texts without letters (`{{0}} %`, `42`) are not sent at all.
 - A text that already contains `{{N}}` cannot be told from a variable and is refused (`UntranslatableTextException`).
 
