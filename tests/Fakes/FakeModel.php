@@ -51,11 +51,11 @@ final class FakeModel implements StructuredCompletionInterface
     /**
      * The texts of a batch prompt.
      *
-     * @return list<array{id: int, text: string}>
+     * @return list<array{id: int, text: string, rejected?: string}>
      */
     public static function texts(Prompt $prompt): array
     {
-        /** @var array{texts: list<array{id: int, text: string}>} $data */
+        /** @var array{texts: list<array{id: int, text: string, rejected?: string}>} $data */
         $data = json_decode(substr($prompt->user, (int) strpos($prompt->user, '{')), true, flags: JSON_THROW_ON_ERROR);
 
         return $data['texts'];
