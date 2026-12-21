@@ -7,6 +7,7 @@ namespace Tests;
 use Closure;
 use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\Exceptions\PartialBatchException;
 use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
@@ -113,16 +114,19 @@ final class LlmTranslatorTest extends TestCase
     }
 
     #[Test]
-    public function aTextThatFailsOnItsOwnFailsTheCall(): void
+    public function aTextThatFailsOnItsOwnIsLeftToTheNextProvider(): void
     {
         $model = new FakeModel(static fn (Prompt $prompt): array => ['translations' => count(FakeModel::texts($prompt)) > 1
             ? [['id' => 0, 'text' => 'A']]
             : []]);
 
-        $this->expectException(InvalidResponseException::class);
-        $this->expectExceptionMessage('The model gave no valid translation of "b": the answer has no translation under its id 1. The answer: "{"translations":[]}"');
-
-        (new LlmTranslator($model))->translateBatch([['a'], ['b']], 'en', 'ru');
+        try {
+            (new LlmTranslator($model))->translateBatch([['a'], ['b']], 'en', 'ru');
+            self::fail('expected an exception');
+        } catch (PartialBatchException $partial) {
+            $this->assertSame([0 => ['A']], $partial->translated);
+            $this->assertSame('The model gave no valid translation of "b": the answer has no translation under its id 1. The answer: "{"translations":[]}"', $partial->getMessage());
+        }
     }
 
     /**
@@ -160,7 +164,26 @@ final class LlmTranslatorTest extends TestCase
     }
 
     #[Test]
-    public function aSingleTextIsNotAskedTwice(): void
+    public function aTextIsAskedAgainWithWhyItsTranslationWasNotTaken(): void
+    {
+        $model = new FakeModel(static function (Prompt $prompt): array {
+            $text = FakeModel::texts($prompt)[0];
+
+            // the first answer breaks the placeholder, the second, shown the mistake, does not
+            return ['translations' => [['id' => 0, 'text' => isset($text['rejected']) ? 'Привет, {{0}}' : 'Привет, {{0}']]];
+        });
+
+        $this->assertEquals(['Привет, ', new Variable(0)], (new LlmTranslator($model))->translate(['Hello, ', new Variable(0)], 'en', 'ru'));
+        $this->assertCount(2, $model->requests);
+        $this->assertSame(
+            [['id' => 0, 'text' => 'Hello, {{0}}', 'rejected' => 'The placeholders of "Hello, {{0}}" were changed in "Привет, {{0}".']],
+            FakeModel::texts($model->requests[1]['prompt']),
+        );
+        $this->assertStringContainsString('translate it again without that mistake', $model->requests[1]['prompt']->user);
+    }
+
+    #[Test]
+    public function aSingleTextIsAskedAgainOnceOnly(): void
     {
         $model = new FakeModel(static fn (): array => ['nonsense' => true]);
 
@@ -168,7 +191,25 @@ final class LlmTranslatorTest extends TestCase
             (new LlmTranslator($model))->translate(['hello'], 'en', 'ru');
             self::fail('expected an exception');
         } catch (InvalidResponseException) {
-            $this->assertCount(1, $model->requests);
+            $this->assertCount(2, $model->requests);
+        }
+    }
+
+    #[Test]
+    public function theTextsItTranslatedAreKeptWhenOthersFail(): void
+    {
+        $model = new FakeModel(static fn (Prompt $prompt): array => ['translations' => array_map(
+            static fn (array $text): array => ['id' => $text['id'], 'text' => $text['text'] === 'b' ? '' : mb_strtoupper($text['text'])],
+            FakeModel::texts($prompt),
+        )]);
+
+        try {
+            (new LlmTranslator($model))->translateBatch([['a'], ['b'], ['c']], 'en', 'ru');
+            self::fail('expected an exception');
+        } catch (PartialBatchException $partial) {
+            $this->assertSame([0 => ['A'], 2 => ['C']], $partial->translated);
+            $this->assertInstanceOf(InvalidResponseException::class, $partial->getPrevious());
+            $this->assertStringContainsString('no valid translation of "b"', $partial->getMessage());
         }
     }
 

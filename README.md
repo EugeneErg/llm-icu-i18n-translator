@@ -90,8 +90,10 @@ Put it into the translator alone or as one of the providers of a `ProviderChain`
 - Texts travel as JSON with ids, so quotes, new lines and markup in a text are not confused with the instructions.
 - Every answer is checked: the same placeholders as many times as in the original, nothing empty, no unknown or
   duplicated ids. Spaces around the text are restored from the original.
-- A text that fails the check is asked again on its own; if it fails again, the call throws and a `ProviderChain`
-  moves on to the next provider. A network error is not retried by the translator: the HTTP client already retried
+- A text that fails the check is asked again on its own, and the model is shown why its translation was not taken
+  ("the placeholders … were changed in …"): a model mends a mistake it is shown. If it fails again, the texts of the
+  batch it did translate are kept (`PartialBatchException`) and only that one goes to the next provider of a
+  `ProviderChain`; a text no provider translates is left out of its file (icu-i18n-translator 4.9). A network error is not retried by the translator: the HTTP client already retried
   rate limits and overloads (429, 5xx, 529, honouring `Retry-After`), see `RetryPolicy`.
 - A provider that failed after answering 200 (OpenRouter puts the error in the body, alone or beside a part of the
   answer) is a `TransportException` with its message, like a network error: not asked again text by text. An answer

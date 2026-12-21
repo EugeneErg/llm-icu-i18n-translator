@@ -7,6 +7,7 @@ namespace EugeneErg\LlmIcuI18nTranslator;
 use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
+use EugeneErg\IcuI18nTranslator\Exceptions\PartialBatchException;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
 use EugeneErg\LlmIcuI18nTranslator\Completion\PromptedJson;
@@ -121,7 +122,8 @@ final readonly class LlmTranslator implements BatchTranslatorInterface, MessageT
     }
 
     /**
-     * @throws InvalidResponseException
+     * @throws InvalidResponseException a text, or every text, the model gave no valid translation of
+     * @throws PartialBatchException with the texts it translated, when it failed some others
      * @throws TransportException
      * @throws UntranslatableTextException
      */
@@ -136,21 +138,21 @@ final readonly class LlmTranslator implements BatchTranslatorInterface, MessageT
             }
         }
 
+        $failed = [];
+
         foreach ($this->chunks($texts) as $chunk) {
             $why = [];
             $translated = $this->ask($chunk, $patterns, $fromLocale, $toLocale, $context, $why);
 
             foreach (array_diff_key($chunk, $translated) as $index => $text) {
-                if (count($chunk) === 1) {
-                    throw self::invalid($text, $why[$index] ?? '');
-                }
-
-                // asked again on its own: one bad item must not cost the whole batch
-                $why = [];
-                $retried = $this->ask([$index => $text], $patterns, $fromLocale, $toLocale, $context, $why);
+                // asked again on its own, shown why its translation was not taken: a model mends what it is shown
+                $again = [];
+                $retried = $this->ask([$index => $text], $patterns, $fromLocale, $toLocale, $context, $again, [$index => $why[$index] ?? 'no translation of it was given.']);
 
                 if ($retried === []) {
-                    throw self::invalid($text, $why[$index] ?? '');
+                    $failed[$index] = self::invalid($text, $again[$index] ?? '');
+
+                    continue;
                 }
 
                 $translated += $retried;
@@ -159,7 +161,14 @@ final readonly class LlmTranslator implements BatchTranslatorInterface, MessageT
             $result = array_replace($result, $translated);
         }
 
-        return array_values($result);
+        if ($failed === []) {
+            return array_values($result);
+        }
+
+        $failure = $failed[array_key_first($failed)];
+
+        // the others are kept: only the texts it failed go to the next provider
+        throw count($failed) === count($patterns) ? $failure : new PartialBatchException(array_diff_key($result, $failed), $failure);
     }
 
     /**
@@ -275,16 +284,17 @@ final readonly class LlmTranslator implements BatchTranslatorInterface, MessageT
      * @param array<int, string> $texts
      * @param list<array<string|Variable>> $patterns
      * @param array<int, string> $why
+     * @param array<int, string> $rejected why the last translation of a text was not taken
      *
      * @return array<int, array<string|Variable>>
      *
      * @throws TransportException
      */
-    private function ask(array $texts, array $patterns, string $fromLocale, string $toLocale, string|null $context, array &$why): array
+    private function ask(array $texts, array $patterns, string $fromLocale, string $toLocale, string|null $context, array &$why, array $rejected = []): array
     {
         try {
             $answer = $this->model->completeJson(
-                $this->prompts->batch($texts, $fromLocale, $toLocale, $context),
+                $this->prompts->batch($texts, $fromLocale, $toLocale, $context, $rejected),
                 Prompts::batchSchema(),
             );
         } catch (InvalidResponseException $exception) {

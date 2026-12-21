@@ -134,18 +134,22 @@ final readonly class Prompts
 
     /**
      * @param array<int, string> $texts id => text
+     * @param array<int, string> $rejected id => why its last translation was not taken: the model sees its mistake
      */
-    public function batch(array $texts, string $fromLocale, string $toLocale, string|null $context): Prompt
+    public function batch(array $texts, string $fromLocale, string $toLocale, string|null $context, array $rejected = []): Prompt
     {
         $items = [];
 
         foreach ($texts as $id => $text) {
-            $items[] = ['id' => $id, 'text' => $text];
+            $items[] = ['id' => $id, 'text' => $text] + (isset($rejected[$id]) ? ['rejected' => $rejected[$id]] : []);
         }
 
         return new Prompt(
             $this->system('Translate every text from ' . self::language($fromLocale) . ' into ' . self::language($toLocale) . '.', $context),
-            "Translate these texts and answer with the translation of each, under the same id:\n" . self::json(['texts' => $items]),
+            'Translate these texts and answer with the translation of each, under the same id.'
+            . ($rejected === [] ? '' : ' A text with "rejected" was translated before, and that translation was not taken for the '
+                . 'reason given: translate it again without that mistake, every placeholder written exactly as in the text.')
+            . "\n" . self::json(['texts' => $items]),
         );
     }
 
