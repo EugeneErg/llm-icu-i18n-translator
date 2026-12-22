@@ -218,14 +218,15 @@ final readonly class Prompts
 
     /**
      * @param array<string, SourceMessage> $messages id => message
+     * @param array<string, array{translation: string, why: string}> $rejected id => its last translation and what is wrong with it
      */
-    public function messages(array $messages, string $fromLocale, string $toLocale): Prompt
+    public function messages(array $messages, string $fromLocale, string $toLocale, array $rejected = []): Prompt
     {
         $items = [];
         $ordinal = false;
 
         foreach ($messages as $id => $message) {
-            $items[] = ['id' => $id, 'message' => $message->message, ...self::hints($message)];
+            $items[] = ['id' => $id, 'message' => $message->message, ...self::hints($message), ...(isset($rejected[$id]) ? ['rejected' => $rejected[$id]] : [])];
             $ordinal = $ordinal || str_contains($message->message, 'selectordinal');
         }
 
@@ -240,8 +241,10 @@ final readonly class Prompts
 
         return new Prompt(
             $this->withInstructions($task),
-            'Translate these messages (' . self::HINTS . ") and answer with each translated whole, under the same id:\n"
-            . self::json(['messages' => $items]),
+            'Translate these messages (' . self::HINTS . ') and answer with each translated whole, under the same id.'
+            . ($rejected === [] ? '' : ' A message with "rejected" has its last translation and what is wrong with it: mend that, '
+                . 'and keep the other branches in the same words.')
+            . "\n" . self::json(['messages' => $items]),
         );
     }
 

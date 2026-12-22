@@ -10,6 +10,7 @@ use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\LlmTranslator;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Tests\Fakes\FakeModel;
@@ -30,11 +31,11 @@ final class MessageTranslationTest extends TestCase
     private const POSTS_RU = '{count, plural, one {# пост} few {# поста} many {# постов} other {# поста}}';
 
     /**
-     * @return list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>, terms?: list<array{term: string, translation: string}>, names?: list<string>}>
+     * @return list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>, terms?: list<array{term: string, translation: string}>, names?: list<string>, rejected?: array{translation: string, why: string}}>
      */
     private static function messages(Prompt $prompt): array
     {
-        /** @var array{messages: list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>, terms?: list<array{term: string, translation: string}>, names?: list<string>}>} $data */
+        /** @var array{messages: list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>, terms?: list<array{term: string, translation: string}>, names?: list<string>, rejected?: array{translation: string, why: string}}>} $data */
         $data = json_decode(substr($prompt->user, (int) strpos($prompt->user, '{"messages"')), true, flags: JSON_THROW_ON_ERROR);
 
         return $data['messages'];
@@ -120,6 +121,88 @@ final class MessageTranslationTest extends TestCase
         $this->assertSame(['m1' => 'Привет', 'm2' => 'Пока'], $result);
         $this->assertCount(2, $model->requests);
         $this->assertSame(['m2', 'm3'], array_column(self::messages($model->requests[1]['prompt']), 'id'));
+    }
+
+    /**
+     * @param list<string> $names
+     */
+    #[DataProvider('provideTheModelMendsAMistakeItIsToldOfCases')]
+    #[Test]
+    public function theModelMendsAMistakeItIsToldOf(string $message, string $first, string $why, string $second, array $names = []): void
+    {
+        $asked = 0;
+        $model = new FakeModel(static function () use (&$asked, $first, $second): array {
+            return ['translations' => [['id' => 'm1', 'message' => $asked++ === 0 ? $first : $second], ['id' => 'm2', 'message' => 'Привет']]];
+        });
+
+        $result = (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage($message, names: $names), 'm2' => new SourceMessage('Hello')], 'en', 'ru');
+
+        $this->assertSame(['m1' => $second, 'm2' => 'Привет'], [...['m1' => ''], ...$result]);
+        $this->assertCount(2, $model->requests);
+        $again = self::messages($model->requests[1]['prompt']);
+        $this->assertSame(['m1'], array_column($again, 'id'), 'only what is wrong');
+        $this->assertSame([['translation' => $first, 'why' => $why]], array_column($again, 'rejected'));
+        $this->assertStringContainsString('mend that', $model->requests[1]['prompt']->user);
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string, 2: string, 3: string, 4?: list<string>}>
+     */
+    public static function provideTheModelMendsAMistakeItIsToldOfCases(): iterable
+    {
+        yield 'a text for one number' => [
+            '{n, plural, one {This page} other {# pages}}',
+            '{n, plural, one {Эта страница} few {# страницы} many {# страниц} other {# страницы}}',
+            'the branch "one" of n is shown for 1, 21, 31, 41, 51 and more, but its text does not say the number: write it with #, true for each of these numbers.',
+            '{n, plural, one {# страница} few {# страницы} many {# страниц} other {# страницы}}',
+        ];
+
+        yield 'missing branches' => [
+            '{n, plural, one {# page} other {# pages}}',
+            '{n, plural, one {# страница} other {# страниц}}',
+            'the plural over n has no branch for many (0, 5, 6, 7, 8), few (2, 3, 4, 22, 23).',
+            '{n, plural, one {# страница} few {# страницы} many {# страниц} other {# страницы}}',
+        ];
+
+        yield 'a lost name' => ['Pay with Acme', 'Оплатить через Акме', 'these names must stay as they are written: Acme.', 'Оплатить через Acme', ['Acme']];
+    }
+
+    #[Test]
+    public function aMistakeThatStaysIsLeftToTheTranslator(): void
+    {
+        $answer = '{n, plural, one {Эта страница} few {# страницы} many {# страниц} other {# страницы}}';
+        $model = self::answering(['{n, plural, one {This page} other {# pages}}' => $answer]);
+
+        $this->assertSame(['m1' => $answer], (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage('{n, plural, one {This page} other {# pages}}')], 'en', 'ru'));
+        $this->assertCount(2, $model->requests);
+    }
+
+    #[Test]
+    public function whatIsRightIsNotAskedAgain(): void
+    {
+        foreach ([
+            ['de', '{n, plural, one {This page} other {# pages}}', '{n, plural, one {Diese Seite} other {# Seiten}}'],
+            ['fr', '{n, plural, one {# page} other {# pages}}', '{n, plural, one {# page} other {# pages}}'],
+            ['ru', '{unclosed', 'Не сообщение'],
+            ['ru', '{n, selectordinal, one {#st} other {#th}} {g, select, f {her} other {his}}', '#-й {g, select, f {её} other {его}}'],
+        ] as [$locale, $message, $answer]) {
+            $model = self::answering([$message => $answer]);
+
+            $this->assertSame(['m1' => $answer], (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage($message)], 'en', $locale));
+            $this->assertCount(1, $model->requests, $locale);
+        }
+    }
+
+    #[Test]
+    public function aTranslationWithAMistakeIsKeptWhenTheQuotaEnds(): void
+    {
+        $asked = 0;
+        $answer = '{n, plural, one {# страница} other {# страниц}}';
+        $model = new FakeModel(static function () use (&$asked, $answer): array {
+            return $asked++ === 0 ? ['translations' => [['id' => 'm1', 'message' => $answer]]] : throw new TransportException('quota');
+        });
+
+        $this->assertSame(['m1' => $answer], (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage('{n, plural, one {# page} other {# pages}}')], 'en', 'ru'));
     }
 
     #[Test]

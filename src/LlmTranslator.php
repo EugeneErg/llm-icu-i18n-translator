@@ -16,6 +16,7 @@ use EugeneErg\LlmIcuI18nTranslator\Completion\StructuredCompletionInterface;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\UntranslatableTextException;
+use EugeneErg\LlmIcuI18nTranslator\Translation\MessageCheck;
 use EugeneErg\LlmIcuI18nTranslator\Translation\PatternCodec;
 use EugeneErg\LlmIcuI18nTranslator\Translation\Prompts;
 use IntlException;
@@ -42,12 +43,15 @@ use const JSON_UNESCAPED_UNICODE;
  *
  * Whole ICU messages (files, translateMessage()) go the same way: one request per
  * chunk, every plural form of the target language at once. An answer that is not
- * a valid ICU message is asked again once; what still fails is left out, and the
+ * a valid ICU message, or has a mistake a model can mend (MessageCheck), is asked
+ * again once, with the mistake named; what still fails is left out, and the
  * translator checks the rest against the original and falls back to its variants.
  */
 final readonly class LlmTranslator implements MessageTranslatorInterface, TranslatorInterface
 {
     private Prompts $prompts;
+
+    private MessageCheck $check;
 
     /**
      * @var list<string>|null
@@ -68,6 +72,7 @@ final readonly class LlmTranslator implements MessageTranslatorInterface, Transl
         private int $maxBatchCharacters = 8000,
     ) {
         $this->prompts = new Prompts($instructions);
+        $this->check = new MessageCheck();
         $this->languages = $locales === null ? null : array_values(array_unique(array_map(self::language(...), $locales)));
     }
 
@@ -174,13 +179,19 @@ final readonly class LlmTranslator implements MessageTranslatorInterface, Transl
         foreach ($this->chunks($texts) as $chunk) {
             $batch = array_intersect_key($messages, $chunk);
 
-            try {
-                $result += $this->askMessages($batch, $fromLocale, $toLocale);
-                $missing = array_diff_key($batch, $result);
+            $wrong = [];
 
-                if ($missing !== []) {
-                    // asked once more, only for what is missing: a bad answer must not cost the rest
-                    $result += $this->askMessages($missing, $fromLocale, $toLocale);
+            try {
+                $answers = $this->askMessages($batch, $fromLocale, $toLocale, $wrong);
+                $result += $answers;
+                $again = array_diff_key($batch, $answers) + array_intersect_key($batch, $wrong);
+
+                if ($again !== []) {
+                    // asked once more, only for what is missing or has a mistake, and told of it: a bad answer must not
+                    // cost the rest. A translation whose mistake stays is the translator's to judge
+                    $still = [];
+                    $mended = $this->askMessages($again, $fromLocale, $toLocale, $still, $wrong);
+                    $result = array_replace($result, array_diff_key($mended, array_intersect_key($still, $result)));
                 }
             } catch (TransportException $exception) {
                 if ($result === []) {
@@ -382,15 +393,17 @@ final readonly class LlmTranslator implements MessageTranslatorInterface, Transl
      * Answers that are ICU messages, by id; ids that are missing, duplicated or not a message are left out.
      *
      * @param array<string, SourceMessage> $messages
+     * @param array<string, array{translation: string, why: string}> $wrong what the model has to mend, of these answers
+     * @param array<string, array{translation: string, why: string}> $rejected the same of the last ones
      *
      * @return array<string, string>
      *
      * @throws TransportException
      */
-    private function askMessages(array $messages, string $fromLocale, string $toLocale): array
+    private function askMessages(array $messages, string $fromLocale, string $toLocale, array &$wrong, array $rejected = []): array
     {
         try {
-            $answer = $this->model->completeJson($this->prompts->messages($messages, $fromLocale, $toLocale), Prompts::messagesSchema());
+            $answer = $this->model->completeJson($this->prompts->messages($messages, $fromLocale, $toLocale, $rejected), Prompts::messagesSchema());
         } catch (InvalidResponseException) {
             return [];
         }
@@ -407,7 +420,7 @@ final readonly class LlmTranslator implements MessageTranslatorInterface, Transl
             }
 
             if (isset($seen[$id])) {
-                unset($result[$id]); // two answers for one message: trust neither
+                unset($result[$id], $wrong[$id]); // two answers for one message: trust neither
 
                 continue;
             }
@@ -416,6 +429,11 @@ final readonly class LlmTranslator implements MessageTranslatorInterface, Transl
 
             if (self::isMessage($message, $toLocale)) {
                 $result[$id] = $message;
+                $why = $this->check->mistake($messages[$id], $message, $fromLocale, $toLocale);
+
+                if ($why !== null) {
+                    $wrong[$id] = ['translation' => $message, 'why' => $why];
+                }
             }
         }
 

@@ -123,7 +123,10 @@ uses `selectordinal`.
 - The keys of a message go with it too, up to five ("menu.open", "status.open"): in PHP arrays and JSON they are all
   that says whether "Open" is a verb or a state. A key that is the text itself is not sent.
 - An answer that is not a valid ICU message, is empty or comes twice is left out; the missing ones are asked
-  once more in one request.
+  once more in one request. In the same request the model gets back its translations with a mistake it can mend, and
+  the mistake: a plural branch of the language is missing, a name of the glossary is lost, or a branch has more numbers
+  than its text is true for (`one {Удалить этот файл?}` is shown for 21 files). Mended whole, a message keeps the same
+  words in all its branches.
 - What is still missing is left to the translator: it checks every answer against the original (the same
   arguments and selectors, the plural forms of the language) and translates the rest variant by variant, as above.
 
