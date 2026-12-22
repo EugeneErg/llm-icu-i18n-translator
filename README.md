@@ -91,10 +91,13 @@ Put it into the translator alone or as one of the providers of a `ProviderChain`
 - Every answer is checked: the same placeholders as many times as in the original, nothing empty, no unknown or
   duplicated ids. Spaces around the text are restored from the original.
 - A text that fails the check is asked again on its own, and the model is shown why its translation was not taken
-  ("the placeholders … were changed in …"): a model mends a mistake it is shown. If it fails again, the texts of the
-  batch it did translate are kept (`PartialBatchException`) and only that one goes to the next provider of a
-  `ProviderChain`; a text no provider translates is left out of its file (icu-i18n-translator 4.9). A network error is not retried by the translator: the HTTP client already retried
-  rate limits and overloads (429, 5xx, 529, honouring `Retry-After`), see `RetryPolicy`.
+  ("the placeholders … were changed in …"): a model mends a mistake it is shown. If it fails again, only that text
+  goes to the next provider; a text no provider translates is left out of its file.
+- A network error is not retried by the translator: the HTTP client already retried rate limits and overloads (429,
+  5xx, 529, honouring `Retry-After`), see `RetryPolicy`. When it comes midway (a quota has run out), what the model
+  translated is kept and the rest goes to the next provider.
+- Every text goes with what is known of it: its context, the note its file has for translators and up to five of its
+  keys.
 - A provider that failed after answering 200 (OpenRouter puts the error in the body, alone or beside a part of the
   answer) is a `TransportException` with its message, like a network error: not asked again text by text. An answer
   with no content says its finish reason; one cut off by the token limit — a reasoning model can spend it all on its
@@ -130,7 +133,8 @@ ollama pull qwen2.5:7b && ollama serve
 
 ```php
 $translator = new LlmTranslator(new OpenAiCompatible($http, 'http://localhost:11434/v1', 'qwen2.5:7b'));
-var_dump($translator->translate(['You have ', new Variable(0), ' new messages'], 'en', 'ru'));
+$text = new SourceText(['You have ', new Variable(0), ' new messages']);
+var_dump($translator->translate(new TranslationRequest([$text], toLocale: 'ru', fromLocale: 'en')));
 ```
 
 Small models (under 3B parameters) translate poorly and lose placeholders more often; the checks catch that, but
@@ -146,11 +150,18 @@ composer fix      # apply the code style
 composer coverage
 ```
 
+## Upgrading to 2.x
+
+For `eugene-erg/icu-i18n-translator` 5. Creating `LlmTranslator` stays as it is; called directly, it has one method for
+texts, `translate(TranslationRequest $request): TranslationResult`, instead of `translate()`, `translateBatch()` and
+`translateWithDetect()`.
+
 ## Supported versions
 
 | Version | Since | Bug fixes | Security fixes |
 |---|---|---|---|
-| 1.x — LTS | 2026-11-30 | until 2.0 | until 2028-11-30 |
+| 2.x — LTS | 2026-12-22 | until 3.0 | until 2028-12-22 |
+| 1.x | 2026-11-30 | — | until 2027-11-30 |
 
 What the rows promise, and how to report a vulnerability: the [support policy](https://github.com/EugeneErg/.github/blob/main/SUPPORT.md) and the [security policy](https://github.com/EugeneErg/.github/blob/main/SECURITY.md).
 

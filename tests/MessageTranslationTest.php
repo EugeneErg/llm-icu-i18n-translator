@@ -8,6 +8,7 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
 use EugeneErg\IcuI18nTranslator\MessageTranslatorInterface;
 use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
+use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\LlmTranslator;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -127,6 +128,22 @@ final class MessageTranslationTest extends TestCase
 
         $this->assertSame([], (new LlmTranslator($model))->translateMessages(['m1' => new SourceMessage('Hello')], 'en', 'ru'));
         $this->assertCount(2, $model->requests);
+    }
+
+    #[Test]
+    public function whatIsTranslatedBeforeTheQuotaEndsIsKept(): void
+    {
+        $model = new FakeModel(static fn (Prompt $prompt): array => match (self::messages($prompt)[0]['message']) {
+            'Hello' => ['translations' => [['id' => 'm1', 'message' => 'Привет']]],
+            default => throw new TransportException('quota'),
+        });
+        $translator = new LlmTranslator($model, maxBatchTexts: 1);
+
+        $this->assertSame(['m1' => 'Привет'], $translator->translateMessages(['m1' => new SourceMessage('Hello'), 'm2' => new SourceMessage('Bye'), 'm3' => new SourceMessage('Thanks')], 'en', 'ru'));
+        $this->assertCount(2, $model->requests);
+
+        $this->expectException(TransportException::class);
+        $translator->translateMessages(['m2' => new SourceMessage('Bye')], 'en', 'ru');
     }
 
     #[Test]
