@@ -97,14 +97,20 @@ final readonly class MessageCheck
      */
     private function numberless(Types $message, Types $translated, string $from, string $to): string|null
     {
-        foreach ($this->widerForms->of($this->parser->typesToCases($message), $from, $to) as $form) {
+        $cases = $this->parser->typesToCases($message);
+
+        foreach ($this->widerForms->of($cases, $from, $to) as $form) {
             foreach (SlotKey::parts($form) as [$type, $variable, $category]) {
                 foreach ($translated->getAllVariants() as $variant) {
                     if (($variant->cases[$type][$variable] ?? null) === $category && !SampledVariant::showsNumber($variant->types, $variable)) {
                         $numbers = implode(', ', $this->rules->samples($to, $type === 'selectordinal' ? 'selectordinal' : 'plural')[$category] ?? []);
+                        $text = SampledVariant::of($cases->types[SlotKey::base($form)], $form, $to)?->types;
 
-                        return "the branch \"{$category}\" of {$variable} is shown for {$numbers} and more, but its text does not say the number: "
-                            . 'write it with #, true for each of these numbers.';
+                        // the text itself: told only that the number is missing, a model puts it into what it wrote
+                        // ("Tomorrow is the last day 21")
+                        return "the branch \"{$category}\" of {$variable} is shown for {$numbers} and more, and its text is for one alone. "
+                            . "Do not translate the original's \"{$category}\" for it, nor add a number to it: translate this instead, \"{$text}\", "
+                            . 'the verb and the words agreed with that number, and write # for the number.';
                     }
                 }
             }

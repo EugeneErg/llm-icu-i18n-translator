@@ -153,7 +153,7 @@ final class MessageTranslationTest extends TestCase
         yield 'a text for one number' => [
             '{n, plural, one {This page} other {# pages}}',
             '{n, plural, one {Эта страница} few {# страницы} many {# страниц} other {# страницы}}',
-            'the branch "one" of n is shown for 1, 21, 31, 41, 51 and more, but its text does not say the number: write it with #, true for each of these numbers.',
+            'the branch "one" of n is shown for 1, 21, 31, 41, 51 and more, and its text is for one alone. Do not translate the original\'s "one" for it, nor add a number to it: translate this instead, "21 pages", the verb and the words agreed with that number, and write # for the number.',
             '{n, plural, one {# страница} few {# страницы} many {# страниц} other {# страницы}}',
         ];
 
