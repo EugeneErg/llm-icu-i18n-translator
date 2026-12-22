@@ -30,11 +30,11 @@ final class MessageTranslationTest extends TestCase
     private const POSTS_RU = '{count, plural, one {# пост} few {# поста} many {# постов} other {# поста}}';
 
     /**
-     * @return list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>}>
+     * @return list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>, terms?: list<array{term: string, translation: string}>, names?: list<string>}>
      */
     private static function messages(Prompt $prompt): array
     {
-        /** @var array{messages: list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>}>} $data */
+        /** @var array{messages: list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>, terms?: list<array{term: string, translation: string}>, names?: list<string>}>} $data */
         $data = json_decode(substr($prompt->user, (int) strpos($prompt->user, '{"messages"')), true, flags: JSON_THROW_ON_ERROR);
 
         return $data['messages'];
@@ -177,6 +177,20 @@ final class MessageTranslationTest extends TestCase
 
         $this->assertSame([], (new LlmTranslator($model))->translateMessages([], 'en', 'ru'));
         $this->assertSame([], $model->requests);
+    }
+
+    #[Test]
+    public function theTermsAndNamesOfAMessageGoWithIt(): void
+    {
+        $model = new FakeModel(static fn (): array => ['messages' => []]);
+
+        (new LlmTranslator($model))->translateMessages([
+            'm1' => new SourceMessage('Acme Pay at checkout', terms: ['checkout' => 'оформление заказа'], names: ['Acme Pay']),
+        ], 'en', 'ru');
+
+        $this->assertSame([
+            ['id' => 'm1', 'message' => 'Acme Pay at checkout', 'terms' => [['term' => 'checkout', 'translation' => 'оформление заказа']], 'names' => ['Acme Pay']],
+        ], self::messages($model->requests[0]['prompt']));
     }
 
     #[Test]

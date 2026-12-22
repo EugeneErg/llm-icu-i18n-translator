@@ -37,7 +37,7 @@ final readonly class Prompts
      */
     private const MAX_KEYS = 5;
 
-    private const HINTS = 'context says where a text is used, note is what its author explains to a translator, keys are its names in the program: hints of what a short or ambiguous text is, never to be translated or repeated; with several keys give one translation that fits them all';
+    private const HINTS = 'context says where a text is used, note is what its author explains to a translator, keys are its names in the program: hints of what a short or ambiguous text is, never to be translated or repeated; with several keys give one translation that fits them all; terms are words of the text with the translation the project wants for them: use it, in the case, number and gender the sentence needs; names are never translated, transliterated or inflected';
 
     private const MESSAGE_RULES = <<<'EOD'
         You translate user interface messages of a software product, written in ICU MessageFormat.
@@ -52,7 +52,7 @@ final readonly class Prompts
         EOD;
 
     /**
-     * @param string $instructions added to the rules: tone, form of address, a glossary
+     * @param string $instructions added to the rules: tone, form of address
      */
     public function __construct(private string $instructions = '')
     {
@@ -145,7 +145,7 @@ final readonly class Prompts
     /**
      * What is known of a text, to put beside it.
      *
-     * @return array{context?: string, note?: string, keys?: list<string>}
+     * @return array{context?: string, note?: string, keys?: list<string>, terms?: list<array{term: string, translation: string}>, names?: list<string>}
      */
     private static function hints(SourceMessage|SourceText $source): array
     {
@@ -161,6 +161,15 @@ final readonly class Prompts
 
         if ($source->keys !== []) {
             $hints['keys'] = array_slice($source->keys, 0, self::MAX_KEYS);
+        }
+
+        foreach ($source->terms as $term => $translation) {
+            $hints['terms'][] = ['term' => (string) $term, 'translation' => $translation];
+        }
+
+        // a text has placeholders for them
+        if ($source instanceof SourceMessage && $source->names !== []) {
+            $hints['names'] = $source->names;
         }
 
         return $hints;
