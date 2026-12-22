@@ -29,11 +29,11 @@ final class MessageTranslationTest extends TestCase
     private const POSTS_RU = '{count, plural, one {# пост} few {# поста} many {# постов} other {# поста}}';
 
     /**
-     * @return list<array{id: string, message: string, context?: string, note?: string}>
+     * @return list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>}>
      */
     private static function messages(Prompt $prompt): array
     {
-        /** @var array{messages: list<array{id: string, message: string, context?: string, note?: string}>} $data */
+        /** @var array{messages: list<array{id: string, message: string, context?: string, note?: string, keys?: list<string>}>} $data */
         $data = json_decode(substr($prompt->user, (int) strpos($prompt->user, '{"messages"')), true, flags: JSON_THROW_ON_ERROR);
 
         return $data['messages'];
@@ -160,5 +160,23 @@ final class MessageTranslationTest extends TestCase
 
         $this->assertSame([], (new LlmTranslator($model))->translateMessages([], 'en', 'ru'));
         $this->assertSame([], $model->requests);
+    }
+
+    #[Test]
+    public function theKeysOfAMessageGoWithItUpToFive(): void
+    {
+        $model = new FakeModel(static fn (): array => ['messages' => []]);
+
+        (new LlmTranslator($model))->translateMessages([
+            'm1' => new SourceMessage('Open', keys: ['menu.open', 'status.open']),
+            'm2' => new SourceMessage('Save', keys: ['a.save', 'b.save', 'c.save', 'd.save', 'e.save', 'f.save']),
+            'm3' => new SourceMessage('Close'),
+        ], 'en', 'ru');
+
+        $this->assertSame([
+            ['id' => 'm1', 'message' => 'Open', 'keys' => ['menu.open', 'status.open']],
+            ['id' => 'm2', 'message' => 'Save', 'keys' => ['a.save', 'b.save', 'c.save', 'd.save', 'e.save']],
+            ['id' => 'm3', 'message' => 'Close'],
+        ], self::messages($model->requests[0]['prompt']));
     }
 }

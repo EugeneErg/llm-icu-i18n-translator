@@ -10,6 +10,8 @@ use EugeneErg\LlmIcuI18nTranslator\Completion\JsonSchema;
 use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
 use Locale;
 
+use function array_slice;
+
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
@@ -28,6 +30,11 @@ final readonly class Prompts
         - Keep HTML or other markup, line breaks and punctuation style.
         - Do not add explanations, quotes or notes. A text that needs no translation (a name, a code) is returned unchanged.
         EOD;
+
+    /**
+     * The names of one message that go to the model: a "Save" of a hundred forms is a button by the first few.
+     */
+    private const MAX_KEYS = 5;
 
     private const MESSAGE_RULES = <<<'EOD'
         You translate user interface messages of a software product, written in ICU MessageFormat.
@@ -172,6 +179,10 @@ final readonly class Prompts
                 $item['note'] = $message->note;
             }
 
+            if ($message->keys !== []) {
+                $item['keys'] = array_slice($message->keys, 0, self::MAX_KEYS);
+            }
+
             $items[] = $item;
             $ordinal = $ordinal || str_contains($message->message, 'selectordinal');
         }
@@ -186,7 +197,7 @@ final readonly class Prompts
 
         return new Prompt(
             $this->withInstructions($task),
-            "Translate these messages (context says where a message is used, note is what its author explains to a translator) and answer with each translated whole, under the same id:\n"
+            "Translate these messages (context says where a message is used, note is what its author explains to a translator, keys are its names in the program: hints of what a short or ambiguous text is, never to be translated or repeated; with several keys give one translation that fits them all) and answer with each translated whole, under the same id:\n"
             . self::json(['messages' => $items]),
         );
     }
