@@ -113,6 +113,8 @@ uses `selectordinal`.
 
 - Messages travel as JSON with ids, their context and the note the file has for a translator (PO `#.`, XLIFF
   `<note>`, a String Catalog comment); the answer has a JSON Schema of its own.
+- The keys of a message go with it too, up to five ("menu.open", "status.open"): in PHP arrays and JSON they are all
+  that says whether "Open" is a verb or a state. A key that is the text itself is not sent.
 - An answer that is not a valid ICU message, is empty or comes twice is left out; the missing ones are asked
   once more in one request.
 - What is still missing is left to the translator: it checks every answer against the original (the same
