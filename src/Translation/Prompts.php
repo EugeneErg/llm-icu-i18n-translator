@@ -28,7 +28,7 @@ final readonly class Prompts
         Rules:
         - Translate the meaning naturally, as a native speaker would write it in an interface; keep it about as short as the original.
         - Placeholders like {{0}} are values inserted by the program. Keep every placeholder exactly as written, as many times as in the original; never translate, rename, add or remove them. Move them only where the grammar of the target language requires.
-        - Agree the words with the number beside them: in Russian 21 товар, 2 товара, 5 товаров.
+        - Agree the words with the number beside them, the verb too, whatever the original has: Russian says "21 page was printed" for "21 pages were printed", as 21 takes the singular: Напечатана 21 страница, Напечатаны 2 страницы, Напечатано 5 страниц.
         - Keep HTML or other markup, line breaks and punctuation style.
         - Do not add explanations, quotes or notes. A text that needs no translation (a name, a code) is returned unchanged.
         EOD;
