@@ -25,7 +25,7 @@ final class PatternCodec
     private const PLACEHOLDER = '/\\{\\{(\\d+)\\}\\}/';
 
     /**
-     * @param array<string|Variable> $pattern
+     * @param list<string|Variable> $pattern
      *
      * @throws UntranslatableTextException the text already contains {{N}}, it could not be told from a variable
      */
@@ -50,7 +50,7 @@ final class PatternCodec
      * Whether a model is needed at all: a text of variables, spaces, digits and
      * punctuation stays as it is in every language.
      *
-     * @param array<string|Variable> $pattern
+     * @param list<string|Variable> $pattern
      */
     public static function hasWords(array $pattern): bool
     {
@@ -64,9 +64,9 @@ final class PatternCodec
     }
 
     /**
-     * @param array<string|Variable> $source
+     * @param list<string|Variable> $source
      *
-     * @return array<string|Variable>
+     * @return list<string|Variable>
      *
      * @throws InvalidResponseException placeholders were lost, added or changed
      */

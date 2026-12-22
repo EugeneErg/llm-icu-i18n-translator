@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\LlmIcuI18nTranslator\Translation;
 
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceMessage;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceText;
 use EugeneErg\IcuI18nTranslator\Plural\PluralRules;
 use EugeneErg\LlmIcuI18nTranslator\Completion\JsonSchema;
 use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
@@ -35,6 +36,8 @@ final readonly class Prompts
      * The names of one message that go to the model: a "Save" of a hundred forms is a button by the first few.
      */
     private const MAX_KEYS = 5;
+
+    private const HINTS = 'context says where a text is used, note is what its author explains to a translator, keys are its names in the program: hints of what a short or ambiguous text is, never to be translated or repeated; with several keys give one translation that fits them all';
 
     private const MESSAGE_RULES = <<<'EOD'
         You translate user interface messages of a software product, written in ICU MessageFormat.
@@ -140,20 +143,45 @@ final readonly class Prompts
     }
 
     /**
+     * What is known of a text, to put beside it.
+     *
+     * @return array{context?: string, note?: string, keys?: list<string>}
+     */
+    private static function hints(SourceMessage|SourceText $source): array
+    {
+        $hints = [];
+
+        if ($source->context !== null && $source->context !== '') {
+            $hints['context'] = $source->context;
+        }
+
+        if ($source->note !== null && $source->note !== '') {
+            $hints['note'] = $source->note;
+        }
+
+        if ($source->keys !== []) {
+            $hints['keys'] = array_slice($source->keys, 0, self::MAX_KEYS);
+        }
+
+        return $hints;
+    }
+
+    /**
      * @param array<int, string> $texts id => text
+     * @param array<int, SourceText> $sources id => what the text was made of
      * @param array<int, string> $rejected id => why its last translation was not taken: the model sees its mistake
      */
-    public function batch(array $texts, string $fromLocale, string $toLocale, string|null $context, array $rejected = []): Prompt
+    public function batch(array $texts, array $sources, string $fromLocale, string $toLocale, array $rejected = []): Prompt
     {
         $items = [];
 
         foreach ($texts as $id => $text) {
-            $items[] = ['id' => $id, 'text' => $text] + (isset($rejected[$id]) ? ['rejected' => $rejected[$id]] : []);
+            $items[] = ['id' => $id, 'text' => $text, ...self::hints($sources[$id]), ...(isset($rejected[$id]) ? ['rejected' => $rejected[$id]] : [])];
         }
 
         return new Prompt(
-            $this->system('Translate every text from ' . self::language($fromLocale) . ' into ' . self::language($toLocale) . '.', $context),
-            'Translate these texts and answer with the translation of each, under the same id.'
+            $this->system('Translate every text from ' . self::language($fromLocale) . ' into ' . self::language($toLocale) . '.'),
+            'Translate these texts (' . self::HINTS . ') and answer with the translation of each, under the same id.'
             . ($rejected === [] ? '' : ' A text with "rejected" was translated before, and that translation was not taken for the '
                 . 'reason given: translate it again without that mistake, every placeholder written exactly as in the text.')
             . "\n" . self::json(['texts' => $items]),
@@ -169,21 +197,7 @@ final readonly class Prompts
         $ordinal = false;
 
         foreach ($messages as $id => $message) {
-            $item = ['id' => $id, 'message' => $message->message];
-
-            if ($message->context !== null && $message->context !== '') {
-                $item['context'] = $message->context;
-            }
-
-            if ($message->note !== null && $message->note !== '') {
-                $item['note'] = $message->note;
-            }
-
-            if ($message->keys !== []) {
-                $item['keys'] = array_slice($message->keys, 0, self::MAX_KEYS);
-            }
-
-            $items[] = $item;
+            $items[] = ['id' => $id, 'message' => $message->message, ...self::hints($message)];
             $ordinal = $ordinal || str_contains($message->message, 'selectordinal');
         }
 
@@ -197,29 +211,26 @@ final readonly class Prompts
 
         return new Prompt(
             $this->withInstructions($task),
-            "Translate these messages (context says where a message is used, note is what its author explains to a translator, keys are its names in the program: hints of what a short or ambiguous text is, never to be translated or repeated; with several keys give one translation that fits them all) and answer with each translated whole, under the same id:\n"
+            'Translate these messages (' . self::HINTS . ") and answer with each translated whole, under the same id:\n"
             . self::json(['messages' => $items]),
         );
     }
 
-    public function detect(string $text, string $toLocale, string|null $context): Prompt
+    /**
+     * @param string $text of the source, as the model sees it
+     */
+    public function detect(string $text, SourceText $source, string $toLocale): Prompt
     {
         return new Prompt(
-            $this->system('Detect the language of the text and translate it into ' . self::language($toLocale) . '.', $context),
-            "Give the language of this text as a BCP 47 code (for example en, pt-BR, zh-Hant) and its translation:\n"
-            . self::json(['text' => $text]),
+            $this->system('Detect the language of the text and translate it into ' . self::language($toLocale) . '.'),
+            'Give the language of this text (' . self::HINTS . ") as a BCP 47 code (for example en, pt-BR, zh-Hant) and its translation:\n"
+            . self::json(['text' => $text, ...self::hints($source)]),
         );
     }
 
-    private function system(string $task, string|null $context): string
+    private function system(string $task): string
     {
-        $system = $task . "\n\n" . self::RULES;
-
-        if ($context !== null && $context !== '') {
-            $system .= "\n\nWhere the texts are used: " . $context;
-        }
-
-        return $this->withInstructions($system);
+        return $this->withInstructions($task . "\n\n" . self::RULES);
     }
 
     private function withInstructions(string $system): string

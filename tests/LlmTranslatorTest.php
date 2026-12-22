@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace Tests;
 
 use Closure;
-use EugeneErg\IcuI18nTranslator\BatchTranslatorInterface;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\SourceText;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationRequest;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationResult;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Variable;
-use EugeneErg\IcuI18nTranslator\Exceptions\PartialBatchException;
+use EugeneErg\IcuI18nTranslator\ValueObjects\Translated;
 use EugeneErg\LlmIcuI18nTranslator\Completion\Prompt;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\UntranslatableTextException;
 use EugeneErg\LlmIcuI18nTranslator\LlmTranslator;
+use Exception;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -25,24 +28,55 @@ use function count;
  */
 final class LlmTranslatorTest extends TestCase
 {
+    /**
+     * @param list<list<string|Variable>> $patterns
+     */
+    private static function request(array $patterns, string|null $fromLocale = 'en', string $toLocale = 'ru', string|null $context = null): TranslationRequest
+    {
+        return new TranslationRequest(
+            array_map(static fn (array $pattern): SourceText => new SourceText($pattern, $context), $patterns),
+            $toLocale,
+            $fromLocale,
+        );
+    }
+
+    /**
+     * @return array<int, list<string|Variable>>
+     */
+    private static function patterns(TranslationResult $result): array
+    {
+        return array_map(static fn (Translated $translated): array => $translated->pattern, $result->translated);
+    }
+
     #[Test]
     public function batchIsOneRequestInTheOriginalOrder(): void
     {
         $model = FakeModel::upperCasing();
         $translator = new LlmTranslator($model);
 
-        $result = $translator->translateBatch([['Hello'], [new Variable(0), ' items'], ['Bye, ', new Variable(1), '!']], 'en', 'ru', 'cart');
+        $result = $translator->translate(self::request([['Hello'], [new Variable(0), ' items'], ['Bye, ', new Variable(1), '!']]));
 
-        $this->assertEquals([['HELLO'], [new Variable(0), ' ITEMS'], ['BYE, ', new Variable(1), '!']], $result);
+        $this->assertEquals([['HELLO'], [new Variable(0), ' ITEMS'], ['BYE, ', new Variable(1), '!']], self::patterns($result));
+        $this->assertSame([], $result->failures);
         $this->assertCount(1, $model->requests);
-        $this->assertStringContainsString('Where the texts are used: cart', $model->requests[0]['prompt']->system);
         $this->assertSame('translations', $model->requests[0]['schema']->name);
     }
 
     #[Test]
-    public function itIsABatchProvider(): void
+    public function whatIsKnownOfATextGoesWithIt(): void
     {
-        $this->assertContains(BatchTranslatorInterface::class, class_implements(LlmTranslator::class));
+        $model = FakeModel::upperCasing();
+
+        (new LlmTranslator($model))->translate(new TranslationRequest([
+            new SourceText(['Open'], 'state of an order', 'Shown in the list', ['status.open']),
+            new SourceText(['Open'], '', '', ['a', 'b', 'c', 'd', 'e', 'f']),
+        ], 'ru', 'en'));
+
+        $this->assertSame([
+            ['id' => 0, 'text' => 'Open', 'context' => 'state of an order', 'note' => 'Shown in the list', 'keys' => ['status.open']],
+            ['id' => 1, 'text' => 'Open', 'keys' => ['a', 'b', 'c', 'd', 'e']],
+        ], FakeModel::texts($model->requests[0]['prompt']));
+        $this->assertStringContainsString('context says where a text is used', $model->requests[0]['prompt']->user);
     }
 
     #[Test]
@@ -50,9 +84,9 @@ final class LlmTranslatorTest extends TestCase
     {
         $model = FakeModel::upperCasing();
 
-        $result = (new LlmTranslator($model))->translateBatch([[new Variable(0), ' %'], ['ok']], 'en', 'ru');
+        $result = (new LlmTranslator($model))->translate(self::request([[new Variable(0), ' %'], ['ok']]));
 
-        $this->assertEquals([[new Variable(0), ' %'], ['OK']], $result);
+        $this->assertEquals([1 => ['OK'], 0 => [new Variable(0), ' %']], self::patterns($result));
         $this->assertSame([['id' => 1, 'text' => 'ok']], FakeModel::texts($model->requests[0]['prompt']));
     }
 
@@ -61,7 +95,7 @@ final class LlmTranslatorTest extends TestCase
     {
         $model = FakeModel::upperCasing();
 
-        $this->assertSame([['42']], (new LlmTranslator($model))->translateBatch([['42']], 'en', 'ru'));
+        $this->assertSame([['42']], self::patterns((new LlmTranslator($model))->translate(self::request([['42']]))));
         $this->assertSame([], $model->requests);
     }
 
@@ -86,13 +120,11 @@ final class LlmTranslatorTest extends TestCase
             ]];
         });
 
-        $result = (new LlmTranslator($model))->translateBatch(
+        $result = (new LlmTranslator($model))->translate(self::request(
             [['hello'], [new Variable(0), ' lost'], [new Variable(0), ' twice'], [new Variable(0), ' missing']],
-            'en',
-            'ru',
-        );
+        ));
 
-        $this->assertEquals([['ПРИВЕТ'], ['fixed ', new Variable(0)], ['fixed ', new Variable(0)], ['fixed ', new Variable(0)]], $result);
+        $this->assertEquals([['ПРИВЕТ'], ['fixed ', new Variable(0)], ['fixed ', new Variable(0)], ['fixed ', new Variable(0)]], self::patterns($result));
         $this->assertCount(4, $model->requests, 'the batch, then the lost, duplicated and missing texts one by one');
     }
 
@@ -109,7 +141,7 @@ final class LlmTranslatorTest extends TestCase
             return ['translations' => [['id' => $texts[0]['id'], 'text' => FakeModel::upper($texts[0]['text'])]]];
         });
 
-        $this->assertSame([['A'], ['B']], (new LlmTranslator($model))->translateBatch([['a'], ['b']], 'en', 'ru'));
+        $this->assertSame([['A'], ['B']], self::patterns((new LlmTranslator($model))->translate(self::request([['a'], ['b']]))));
         $this->assertCount(3, $model->requests);
     }
 
@@ -120,13 +152,13 @@ final class LlmTranslatorTest extends TestCase
             ? [['id' => 0, 'text' => 'A']]
             : []]);
 
-        try {
-            (new LlmTranslator($model))->translateBatch([['a'], ['b']], 'en', 'ru');
-            self::fail('expected an exception');
-        } catch (PartialBatchException $partial) {
-            $this->assertSame([0 => ['A']], $partial->translated);
-            $this->assertSame('The model gave no valid translation of "b": the answer has no translation under its id 1. The answer: "{"translations":[]}"', $partial->getMessage());
-        }
+        $result = (new LlmTranslator($model))->translate(self::request([['a'], ['b']]));
+
+        $this->assertSame([0 => ['A']], self::patterns($result));
+        $this->assertSame([1], array_keys($result->failures));
+        $this->assertInstanceOf(InvalidResponseException::class, $result->failures[1]);
+        $this->assertSame('The model gave no valid translation of "b": the answer has no translation under its id 1. The answer: "{"translations":[]}"', $result->failures[1]->getMessage());
+        $this->assertCount(2, $model->requests, 'asked again once only');
     }
 
     /**
@@ -136,10 +168,10 @@ final class LlmTranslatorTest extends TestCase
     #[Test]
     public function theFailureSaysWhyTheAnswerWasNotTaken(Closure $answer, string $message): void
     {
-        $this->expectException(InvalidResponseException::class);
-        $this->expectExceptionMessage($message);
+        $result = (new LlmTranslator(new FakeModel($answer)))->translate(self::request([['Hello, ', new Variable(0)]]));
 
-        (new LlmTranslator(new FakeModel($answer)))->translate(['Hello, ', new Variable(0)], 'en', 'ru');
+        $this->assertSame([], $result->translated);
+        $this->assertStringContainsString($message, $result->failures[0]->getMessage());
     }
 
     /**
@@ -173,7 +205,7 @@ final class LlmTranslatorTest extends TestCase
             return ['translations' => [['id' => 0, 'text' => isset($text['rejected']) ? 'Привет, {{0}}' : 'Привет, {{0}']]];
         });
 
-        $this->assertEquals(['Привет, ', new Variable(0)], (new LlmTranslator($model))->translate(['Hello, ', new Variable(0)], 'en', 'ru'));
+        $this->assertEquals([['Привет, ', new Variable(0)]], self::patterns((new LlmTranslator($model))->translate(self::request([['Hello, ', new Variable(0)]]))));
         $this->assertCount(2, $model->requests);
         $this->assertSame(
             [['id' => 0, 'text' => 'Hello, {{0}}', 'rejected' => 'The placeholders of "Hello, {{0}}" were changed in "Привет, {{0}".']],
@@ -183,44 +215,45 @@ final class LlmTranslatorTest extends TestCase
     }
 
     #[Test]
-    public function aSingleTextIsAskedAgainOnceOnly(): void
-    {
-        $model = new FakeModel(static fn (): array => ['nonsense' => true]);
-
-        try {
-            (new LlmTranslator($model))->translate(['hello'], 'en', 'ru');
-            self::fail('expected an exception');
-        } catch (InvalidResponseException) {
-            $this->assertCount(2, $model->requests);
-        }
-    }
-
-    #[Test]
-    public function theTextsItTranslatedAreKeptWhenOthersFail(): void
-    {
-        $model = new FakeModel(static fn (Prompt $prompt): array => ['translations' => array_map(
-            static fn (array $text): array => ['id' => $text['id'], 'text' => $text['text'] === 'b' ? '' : mb_strtoupper($text['text'])],
-            FakeModel::texts($prompt),
-        )]);
-
-        try {
-            (new LlmTranslator($model))->translateBatch([['a'], ['b'], ['c']], 'en', 'ru');
-            self::fail('expected an exception');
-        } catch (PartialBatchException $partial) {
-            $this->assertSame([0 => ['A'], 2 => ['C']], $partial->translated);
-            $this->assertInstanceOf(InvalidResponseException::class, $partial->getPrevious());
-            $this->assertStringContainsString('no valid translation of "b"', $partial->getMessage());
-        }
-    }
-
-    #[Test]
     public function transportFailuresAreNotRetriedByTheTranslator(): void
     {
         $model = new FakeModel(static fn (): array => throw new TransportException('down'));
 
         $this->expectException(TransportException::class);
 
-        (new LlmTranslator($model))->translateBatch([['a'], ['b']], 'en', 'ru');
+        (new LlmTranslator($model))->translate(self::request([['a'], ['42']]));
+    }
+
+    #[Test]
+    public function whatIsTranslatedBeforeTheQuotaEndsIsKept(): void
+    {
+        $model = new FakeModel(static fn (Prompt $prompt): array => match (FakeModel::texts($prompt)[0]['text']) {
+            'a' => ['translations' => [['id' => 0, 'text' => 'A']]],
+            default => throw new TransportException('quota'),
+        });
+
+        $result = (new LlmTranslator($model, maxBatchTexts: 1))->translate(self::request([['a'], ['b'], ['c']]));
+
+        $this->assertSame([['A']], self::patterns($result));
+        $this->assertSame([1 => 'quota', 2 => 'quota'], array_map(static fn (Exception $failure): string => $failure->getMessage(), $result->failures));
+        $this->assertCount(2, $model->requests, 'the last text is not worth asking');
+    }
+
+    #[Test]
+    public function theQuotaMayEndOnTheSecondTry(): void
+    {
+        $answer = static fn (string|null $first): FakeModel => new FakeModel(static fn (Prompt $prompt): array => match (true) {
+            isset(FakeModel::texts($prompt)[0]['rejected']) => throw new TransportException('quota'),
+            $first === null => [],
+            default => ['translations' => [['id' => 0, 'text' => $first]]],
+        });
+
+        $result = (new LlmTranslator($answer('A')))->translate(self::request([['a'], ['b'], ['c']]));
+        $this->assertSame([['A']], self::patterns($result));
+        $this->assertSame([1, 2], array_keys($result->failures));
+
+        $this->expectException(TransportException::class);
+        (new LlmTranslator($answer(null)))->translate(self::request([['a'], ['b']]));
     }
 
     #[Test]
@@ -228,12 +261,11 @@ final class LlmTranslatorTest extends TestCase
     {
         $model = FakeModel::upperCasing();
 
-        try {
-            (new LlmTranslator($model))->translate(['Type {{1}}'], 'en', 'ru');
-            self::fail('expected an exception');
-        } catch (UntranslatableTextException) {
-            $this->assertSame([], $model->requests);
-        }
+        $result = (new LlmTranslator($model))->translate(self::request([['Type {{1}}'], ['ok']]));
+
+        $this->assertSame([1 => ['OK']], self::patterns($result));
+        $this->assertInstanceOf(UntranslatableTextException::class, $result->failures[0]);
+        $this->assertCount(1, $model->requests);
     }
 
     #[Test]
@@ -242,9 +274,9 @@ final class LlmTranslatorTest extends TestCase
         $model = FakeModel::upperCasing();
         $patterns = [['aaaa'], ['bbbb'], ['cccc'], ['dddddddddd'], ['e']];
 
-        $result = (new LlmTranslator($model, maxBatchTexts: 2, maxBatchCharacters: 10))->translateBatch($patterns, 'en', 'ru');
+        $result = (new LlmTranslator($model, maxBatchTexts: 2, maxBatchCharacters: 10))->translate(self::request($patterns));
 
-        $this->assertSame([['AAAA'], ['BBBB'], ['CCCC'], ['DDDDDDDDDD'], ['E']], $result);
+        $this->assertSame([['AAAA'], ['BBBB'], ['CCCC'], ['DDDDDDDDDD'], ['E']], self::patterns($result));
         $this->assertSame(
             [[0, 1], [2], [3], [4]],
             array_map(static fn (array $request): array => array_column(FakeModel::texts($request['prompt']), 'id'), $model->requests),
@@ -252,31 +284,25 @@ final class LlmTranslatorTest extends TestCase
     }
 
     #[Test]
-    public function translateIsABatchOfOne(): void
-    {
-        $this->assertEquals(['HI ', new Variable(0)], (new LlmTranslator(FakeModel::upperCasing()))->translate(['hi ', new Variable(0)], 'en', 'ru'));
-    }
-
-    #[Test]
     public function detectedLanguageIsAnIcuLocale(): void
     {
         $model = new FakeModel(static fn (): array => ['language' => ' pt-BR ', 'translation' => 'Hello {{0}}']);
 
-        $translated = (new LlmTranslator($model))->translateWithDetect(['Olá ', new Variable(0)], 'en', 'greeting');
+        $translated = (new LlmTranslator($model))->translate(self::request([['Olá ', new Variable(0)]], null, 'en', 'greeting'))->translated[0];
 
         $this->assertSame('pt_BR', $translated->locale);
         $this->assertEquals(['Hello ', new Variable(0)], $translated->pattern);
         $this->assertSame('detected_translation', $model->requests[0]['schema']->name);
-        $this->assertStringContainsString('greeting', $model->requests[0]['prompt']->system);
+        $this->assertStringContainsString('greeting', $model->requests[0]['prompt']->user);
     }
 
     #[Test]
-    public function anUnknownLanguageIsEmpty(): void
+    public function anUnknownLanguageIsNone(): void
     {
         foreach (['Portuguese', '', null] as $language) {
             $model = new FakeModel(static fn (): array => ['language' => $language, 'translation' => 'Hello']);
 
-            $this->assertSame('', (new LlmTranslator($model))->translateWithDetect(['Olá'], 'en')->locale);
+            $this->assertSame('', (string) (new LlmTranslator($model))->translate(self::request([['Olá']], null, 'en'))->translated[0]->locale);
         }
     }
 
@@ -285,19 +311,25 @@ final class LlmTranslatorTest extends TestCase
     {
         $model = FakeModel::upperCasing();
 
-        $translated = (new LlmTranslator($model))->translateWithDetect([new Variable(0), '!'], 'en');
+        $result = (new LlmTranslator($model))->translate(self::request([[new Variable(0), '!']], null, 'en'));
 
-        $this->assertSame('', $translated->locale);
-        $this->assertEquals([new Variable(0), '!'], $translated->pattern);
+        $this->assertEquals([new Translated([new Variable(0), '!'])], $result->translated);
         $this->assertSame([], $model->requests);
     }
 
     #[Test]
-    public function detectionWithoutATranslationFails(): void
+    public function theLanguageOfEveryTextIsDetectedOnItsOwn(): void
     {
-        $this->expectException(InvalidResponseException::class);
+        $model = new FakeModel(static fn (Prompt $prompt): array => match (true) {
+            str_contains($prompt->user, 'Olá') => ['language' => 'pt', 'translation' => 'Hello'],
+            str_contains($prompt->user, 'Hola') => ['language' => 'es', 'translation' => 'Hello'],
+            default => ['language' => 'pt'],
+        });
 
-        (new LlmTranslator(new FakeModel(static fn (): array => ['language' => 'pt'])))->translateWithDetect(['Olá'], 'en');
+        $result = (new LlmTranslator($model))->translate(self::request([['Olá'], ['Hola'], ['Oi']], null, 'en'));
+
+        $this->assertEquals([new Translated(['Hello'], 'pt'), new Translated(['Hello'], 'es')], $result->translated);
+        $this->assertSame('The answer has no translation.', $result->failures[2]->getMessage());
     }
 
     #[Test]
