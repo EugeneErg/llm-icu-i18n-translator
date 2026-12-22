@@ -76,13 +76,17 @@ $translator = new LlmTranslator(new PromptedJson(new Cli(['ollama', 'run', 'qwen
 new LlmTranslator(
     $model,
     locales: ['en', 'ru', 'de'],          // languages the model may translate between; null = any
-    instructions: 'Address the user informally ("ты"). Never translate "Artel".',
+    instructions: 'Address the user informally ("ты").',   // tone, form of address
     maxBatchTexts: 50,                     // texts per request
     maxBatchCharacters: 8000,              // characters per request
 );
 ```
 
 Put it into the translator alone or as one of the providers of a `ProviderChain`.
+
+Names that stay as they are and terms with a translation of their own are the
+[glossary](https://github.com/EugeneErg/icu-i18n-translator#glossary) of the translator, not `instructions`: the model gets
+only the words each text has, and an answer that lost a name is not taken.
 
 ## How a translation is checked
 
@@ -97,7 +101,7 @@ Put it into the translator alone or as one of the providers of a `ProviderChain`
   5xx, 529, honouring `Retry-After`), see `RetryPolicy`. When it comes midway (a quota has run out), what the model
   translated is kept and the rest goes to the next provider.
 - Every text goes with what is known of it: its context, the note its file has for translators and up to five of its
-  keys.
+  keys, and the terms of the glossary it has, to be put into the case and the number of the sentence.
 - A provider that failed after answering 200 (OpenRouter puts the error in the body, alone or beside a part of the
   answer) is a `TransportException` with its message, like a network error: not asked again text by text. An answer
   with no content says its finish reason; one cut off by the token limit — a reasoning model can spend it all on its

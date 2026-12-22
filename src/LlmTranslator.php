@@ -56,7 +56,7 @@ final readonly class LlmTranslator implements MessageTranslatorInterface, Transl
 
     /**
      * @param list<string>|null $locales languages the model may translate between; null means any
-     * @param string $instructions added to the prompt: tone, form of address, a glossary
+     * @param string $instructions added to the prompt: tone, form of address
      * @param int<1, max> $maxBatchTexts
      * @param int<1, max> $maxBatchCharacters
      */

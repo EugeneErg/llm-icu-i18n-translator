@@ -80,6 +80,22 @@ final class LlmTranslatorTest extends TestCase
     }
 
     #[Test]
+    public function theTermsOfATextGoWithIt(): void
+    {
+        $model = FakeModel::upperCasing();
+
+        (new LlmTranslator($model))->translate(new TranslationRequest([new SourceText(['Checkout 404'], terms: ['checkout' => 'оформление заказа', 404 => 'не найдено'])], 'ru', 'en'));
+
+        $this->assertSame([
+            ['id' => 0, 'text' => 'Checkout 404', 'terms' => [
+                ['term' => 'checkout', 'translation' => 'оформление заказа'],
+                ['term' => '404', 'translation' => 'не найдено'],
+            ]],
+        ], FakeModel::texts($model->requests[0]['prompt']));
+        $this->assertStringContainsString('in the case, number and gender the sentence needs', $model->requests[0]['prompt']->user);
+    }
+
+    #[Test]
     public function textsWithoutWordsDoNotGoToTheModel(): void
     {
         $model = FakeModel::upperCasing();

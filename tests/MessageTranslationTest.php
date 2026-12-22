@@ -180,6 +180,20 @@ final class MessageTranslationTest extends TestCase
     }
 
     #[Test]
+    public function theTermsAndNamesOfAMessageGoWithIt(): void
+    {
+        $model = new FakeModel(static fn (): array => ['messages' => []]);
+
+        (new LlmTranslator($model))->translateMessages([
+            'm1' => new SourceMessage('Acme Pay at checkout', terms: ['checkout' => 'оформление заказа'], names: ['Acme Pay']),
+        ], 'en', 'ru');
+
+        $this->assertSame([
+            ['id' => 'm1', 'message' => 'Acme Pay at checkout', 'terms' => [['term' => 'checkout', 'translation' => 'оформление заказа']], 'names' => ['Acme Pay']],
+        ], self::messages($model->requests[0]['prompt']));
+    }
+
+    #[Test]
     public function theKeysOfAMessageGoWithItUpToFive(): void
     {
         $model = new FakeModel(static fn (): array => ['messages' => []]);
