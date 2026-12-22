@@ -75,6 +75,7 @@ final class MessageTranslationTest extends TestCase
             [['id' => 'm1', 'message' => self::POSTS, 'context' => 'blog', 'note' => 'Under a post'], ['id' => 'm2', 'message' => 'Hello']],
             self::messages($model->requests[0]['prompt']),
         );
+        $this->assertStringContainsString('Write every plural with all of these branches: one, few, many, other.', $model->requests[0]['prompt']->system);
         $this->assertStringContainsString('Plural categories of Russian (ru), with numbers that fall into each: one (1, 21, 31', $model->requests[0]['prompt']->system);
         $this->assertStringNotContainsString('Ordinal', $model->requests[0]['prompt']->system);
     }

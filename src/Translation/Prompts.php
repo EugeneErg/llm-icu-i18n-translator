@@ -28,6 +28,7 @@ final readonly class Prompts
         Rules:
         - Translate the meaning naturally, as a native speaker would write it in an interface; keep it about as short as the original.
         - Placeholders like {{0}} are values inserted by the program. Keep every placeholder exactly as written, as many times as in the original; never translate, rename, add or remove them. Move them only where the grammar of the target language requires.
+        - Agree the words with the number beside them: in Russian 21 товар, 2 товара, 5 товаров.
         - Keep HTML or other markup, line breaks and punctuation style.
         - Do not add explanations, quotes or notes. A text that needs no translation (a name, a code) is returned unchanged.
         EOD;
@@ -45,7 +46,7 @@ final readonly class Prompts
         - Translate the meaning naturally, as a native speaker would write it in an interface; keep it about as short as the original.
         - Translate only the text. Keep every argument ({name}, {count, number}, {d, date, short}) and every keyword (plural, select, selectordinal, offset, number, date, time) exactly as written; never translate, rename, add or remove arguments.
         - select: keep the same selector and the same branch keys; translate the text of each branch.
-        - plural and selectordinal: use the categories of the target language listed below. Add the ones it needs, drop the ones it does not have, always keep "other", keep explicit branches like =0 as they are, and keep # where the number is shown. A category with several numbers needs a text true for each of them: English "one {One item} other {# items}" is only 1, Russian "one" is 1, 21, 31, so it is "one {# товар}", not "one {Один товар}".
+        - plural and selectordinal: use the categories of the target language listed below. Add the ones it needs, drop the ones it does not have, always keep "other", keep explicit branches like =0 as they are, and keep # where the number is shown. A category with several numbers needs a text true for each of them: English "one {One item} other {# items}" is only 1, Russian "one" is 1, 21, 31, so it is "one {# товар}", not "one {Один товар}"; "Delete this file?" for it is "Удалить # файл?".
         - Agree the words with the number and the gender each branch stands for; you may move arguments and # where the grammar requires.
         - Keep ICU quoting as in the original: '' is one apostrophe, a quoted '{' is a literal brace. Keep HTML or other markup, line breaks and punctuation style.
         - Do not add explanations, quotes or notes. Answer with each message translated whole, under the same id.
@@ -112,13 +113,10 @@ final readonly class Prompts
      */
     public static function categories(string $locale, string $type = 'plural'): string
     {
-        $samples = (new PluralRules())->samples($locale, $type);
         $categories = [];
 
-        foreach (PluralRules::CATEGORIES as $category) { // in the CLDR order
-            if (isset($samples[$category])) {
-                $categories[] = $category . ' (' . implode(', ', $samples[$category]) . ')';
-            }
+        foreach (self::ordered($locale, $type) as $category => $samples) {
+            $categories[] = $category . ' (' . implode(', ', $samples) . ')';
         }
 
         return implode(', ', $categories);
@@ -132,6 +130,27 @@ final readonly class Prompts
             'required' => ['language', 'translation'],
             'additionalProperties' => false,
         ]);
+    }
+
+    /**
+     * The categories of a language in the CLDR order.
+     *
+     * @param 'plural'|'selectordinal' $type
+     *
+     * @return array<string, non-empty-list<float|int>> with sample numbers
+     */
+    private static function ordered(string $locale, string $type): array
+    {
+        $samples = (new PluralRules())->samples($locale, $type);
+        $result = [];
+
+        foreach (PluralRules::CATEGORIES as $category) {
+            if (isset($samples[$category])) {
+                $result[$category] = $samples[$category];
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -212,7 +231,8 @@ final readonly class Prompts
 
         $language = self::language($toLocale);
         $task = 'Translate every message from ' . self::language($fromLocale) . ' into ' . $language . ".\n\n" . self::MESSAGE_RULES
-            . "\n\nPlural categories of {$language}, with numbers that fall into each: " . self::categories($toLocale) . '.';
+            . "\n\nPlural categories of {$language}, with numbers that fall into each: " . self::categories($toLocale)
+            . '. Write every plural with all of these branches: ' . implode(', ', array_keys(self::ordered($toLocale, 'plural'))) . '.';
 
         if ($ordinal) {
             $task .= "\nOrdinal (selectordinal) categories of {$language}: " . self::categories($toLocale, 'selectordinal') . '.';
