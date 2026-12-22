@@ -45,7 +45,7 @@ final readonly class Prompts
         - Translate the meaning naturally, as a native speaker would write it in an interface; keep it about as short as the original.
         - Translate only the text. Keep every argument ({name}, {count, number}, {d, date, short}) and every keyword (plural, select, selectordinal, offset, number, date, time) exactly as written; never translate, rename, add or remove arguments.
         - select: keep the same selector and the same branch keys; translate the text of each branch.
-        - plural and selectordinal: use the categories of the target language listed below. Add the ones it needs, drop the ones it does not have, always keep "other", keep explicit branches like =0 as they are, and keep # where the number is shown.
+        - plural and selectordinal: use the categories of the target language listed below. Add the ones it needs, drop the ones it does not have, always keep "other", keep explicit branches like =0 as they are, and keep # where the number is shown. A category with several numbers needs a text true for each of them: English "one {One item} other {# items}" is only 1, Russian "one" is 1, 21, 31, so it is "one {# товар}", not "one {Один товар}".
         - Agree the words with the number and the gender each branch stands for; you may move arguments and # where the grammar requires.
         - Keep ICU quoting as in the original: '' is one apostrophe, a quoted '{' is a literal brace. Keep HTML or other markup, line breaks and punctuation style.
         - Do not add explanations, quotes or notes. Answer with each message translated whole, under the same id.
