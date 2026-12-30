@@ -12,6 +12,7 @@ use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
 use EugeneErg\LlmIcuI18nTranslator\Http\HttpJsonClient;
 use JsonException;
+use SensitiveParameter;
 
 use function is_array;
 use function is_scalar;
@@ -40,6 +41,7 @@ final readonly class OpenAiCompatible implements StructuredCompletionInterface, 
         private HttpJsonClient $http,
         private string $baseUrl,
         private string $model,
+        #[SensitiveParameter]
         private string|null $apiKey = null,
         private array $options = [],
     ) {

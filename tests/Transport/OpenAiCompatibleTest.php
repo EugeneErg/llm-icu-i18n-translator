@@ -15,6 +15,8 @@ use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
+use SensitiveParameter;
 use Tests\Fakes\FakeHttpClient;
 
 /**
@@ -145,5 +147,17 @@ final class OpenAiCompatibleTest extends TestCase
         yield 'not json' => [self::answer('{"a":'), 'invalid JSON'];
 
         yield 'scalar' => [self::answer('42'), 'JSON scalar'];
+    }
+
+    /**
+     * A stack trace of an error must not show the key.
+     */
+    #[Test]
+    public function theKeyIsHiddenInStackTraces(): void
+    {
+        $parameter = (new ReflectionMethod(OpenAiCompatible::class, '__construct'))->getParameters()[3];
+
+        $this->assertSame('apiKey', $parameter->getName());
+        $this->assertCount(1, $parameter->getAttributes(SensitiveParameter::class));
     }
 }
