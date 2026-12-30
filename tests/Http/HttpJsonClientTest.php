@@ -70,6 +70,20 @@ final class HttpJsonClientTest extends TestCase
         }
     }
 
+    /**
+     * The message alone would be "Provider returned error".
+     */
+    #[Test]
+    public function theReasonBesideTheMessageIsKept(): void
+    {
+        $answer = '{"error":{"message":"Provider returned error","code":400,"metadata":{"raw":"the model is gone"}}}';
+
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessage('HTTP 400: ' . $answer);
+
+        $this->client(new FakeHttpClient([new Response(400, [], $answer)]))->post('https://api.test', []);
+    }
+
     #[Test]
     public function retriesEnd(): void
     {
