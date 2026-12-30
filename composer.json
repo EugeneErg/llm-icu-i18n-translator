@@ -18,6 +18,7 @@
     "php": "^8.2",
     "ext-intl": "*",
     "ext-json": "*",
+    "eugene-erg/http-provider-icu-i18n-translator": "^1.2",
     "eugene-erg/icu-i18n-translator": "^5.2",
     "psr/http-client": "^1.0",
     "psr/http-factory": "^1.1",

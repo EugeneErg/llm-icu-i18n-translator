@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace EugeneErg\LlmIcuI18nTranslator\Http;
 
-use function in_array;
+use EugeneErg\HttpProviderIcuI18nTranslator\Http\RetryPolicy as SharedRetryPolicy;
 
 /**
  * When to ask again: rate limits (429), overload (503, 529) and gateway errors are
  * temporary, everything else is not. Waits double each time, a Retry-After header
  * of the server wins (capped by maxDelaySeconds).
+ *
+ * The rules are those of http-provider, shared with the other providers.
  */
 final readonly class RetryPolicy
 {
@@ -32,7 +34,7 @@ final readonly class RetryPolicy
 
     public function shouldRetry(int $status, int $attempt): bool
     {
-        return $attempt < $this->maxAttempts && in_array($status, $this->statuses, true);
+        return $this->shared()->shouldRetry($status, $attempt);
     }
 
     /**
@@ -40,10 +42,14 @@ final readonly class RetryPolicy
      */
     public function delay(int $attempt, string $retryAfter = ''): float
     {
-        $delay = is_numeric($retryAfter)
-            ? (float) $retryAfter
-            : $this->firstDelaySeconds * 2 ** ($attempt - 1);
+        return $this->shared()->delay($attempt, $retryAfter);
+    }
 
-        return max(0.0, min($delay, $this->maxDelaySeconds));
+    /**
+     * @internal
+     */
+    public function shared(): SharedRetryPolicy
+    {
+        return new SharedRetryPolicy($this->maxAttempts, $this->firstDelaySeconds, $this->maxDelaySeconds, $this->statuses);
     }
 }

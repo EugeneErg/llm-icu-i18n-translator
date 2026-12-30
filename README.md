@@ -85,7 +85,7 @@ new LlmTranslator(
 Put it into the translator alone or as one of the providers of a `ProviderChain`.
 
 Names that stay as they are and terms with a translation of their own are the
-[glossary](https://github.com/EugeneErg/icu-i18n-translator#glossary) of the translator, not `instructions`: the model gets
+[glossary](https://github.com/EugeneErg/ICU-i18n-translator/blob/main/docs/providers.md#glossary) of the translator, not `instructions`: the model gets
 only the words each text has, and an answer that lost a name is not taken.
 
 ## How a translation is checked

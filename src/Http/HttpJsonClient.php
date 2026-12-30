@@ -5,64 +5,37 @@ declare(strict_types=1);
 namespace EugeneErg\LlmIcuI18nTranslator\Http;
 
 use Closure;
+use EugeneErg\HttpProviderIcuI18nTranslator\Exceptions\InvalidResponseException as SharedInvalidResponseException;
+use EugeneErg\HttpProviderIcuI18nTranslator\Exceptions\TransportException as SharedTransportException;
+use EugeneErg\HttpProviderIcuI18nTranslator\Http\HttpJsonClient as SharedHttpJsonClient;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\InvalidResponseException;
 use EugeneErg\LlmIcuI18nTranslator\Exceptions\TransportException;
-use JsonException;
-use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 
-use function is_array;
-
-use const JSON_THROW_ON_ERROR;
-use const JSON_UNESCAPED_SLASHES;
-use const JSON_UNESCAPED_UNICODE;
-
 /**
  * POSTs JSON and decodes the JSON answer, asking again on temporary errors.
  * Shared by every HTTP transport; headers (and so API keys) never get into exceptions.
+ *
+ * The client is that of http-provider; here its errors become those of a model, which a transport
+ * without HTTP (a command) throws as well.
  */
 final readonly class HttpJsonClient
 {
-    /**
-     * @var Closure(float): void
-     */
-    private Closure $sleep;
+    private SharedHttpJsonClient $http;
 
     /**
      * @param (Closure(float): void)|null $sleep waits the given seconds; replaced in tests
      */
     public function __construct(
-        private ClientInterface $client,
-        private RequestFactoryInterface $requestFactory,
-        private StreamFactoryInterface $streamFactory,
-        private RetryPolicy $retryPolicy = new RetryPolicy(),
+        ClientInterface $client,
+        RequestFactoryInterface $requestFactory,
+        StreamFactoryInterface $streamFactory,
+        RetryPolicy $retryPolicy = new RetryPolicy(),
         Closure|null $sleep = null,
     ) {
-        $this->sleep = $sleep ?? static function (float $seconds): void {
-            usleep((int) ($seconds * 1_000_000));
-        };
-    }
-
-    /**
-     * @return array<mixed>
-     *
-     * @throws InvalidResponseException
-     */
-    private static function decode(string $content): array
-    {
-        try {
-            $decoded = json_decode($content, true, flags: JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            throw new InvalidResponseException('The server answered with invalid JSON.', previous: $exception);
-        }
-
-        if (!is_array($decoded)) {
-            throw new InvalidResponseException('The server answered with a JSON scalar.');
-        }
-
-        return $decoded;
+        $this->http = new SharedHttpJsonClient($client, $requestFactory, $streamFactory, $retryPolicy->shared(), $sleep, 'The server');
     }
 
     /**
@@ -76,36 +49,21 @@ final readonly class HttpJsonClient
      */
     public function post(string $url, array $body, array $headers = []): array
     {
-        $request = $this->requestFactory->createRequest('POST', $url)
-            ->withHeader('Content-Type', 'application/json')
-            ->withHeader('Accept', 'application/json')
-            ->withBody($this->streamFactory->createStream(
-                json_encode($body, JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),
-            ));
+        try {
+            return $this->http->post($url, $body, $headers);
+        } catch (SharedInvalidResponseException $exception) {
+            throw new InvalidResponseException($exception->getMessage(), previous: $exception);
+        } catch (SharedTransportException $exception) {
+            $status = $exception->getCode();
 
-        foreach ($headers as $name => $value) {
-            $request = $request->withHeader($name, $value);
-        }
-
-        for ($attempt = 1;; ++$attempt) {
-            try {
-                $response = $this->client->sendRequest($request);
-            } catch (ClientExceptionInterface $exception) {
-                throw new TransportException('HTTP request failed: ' . $exception->getMessage(), previous: $exception);
-            }
-
-            $status = $response->getStatusCode();
-            $content = (string) $response->getBody();
-
-            if ($status < 400) {
-                return self::decode($content);
-            }
-
-            if (!$this->retryPolicy->shouldRetry($status, $attempt)) {
-                throw new TransportException("HTTP {$status}: " . mb_substr($content, 0, 500), $status);
-            }
-
-            ($this->sleep)($this->retryPolicy->delay($attempt, $response->getHeaderLine('Retry-After')));
+            // the answer as it came: OpenRouter says "Provider returned error" and keeps the reason in the metadata
+            throw new TransportException(
+                $status === 0
+                    ? 'HTTP request failed: ' . $exception->getPrevious()?->getMessage()
+                    : "HTTP {$status}: {$exception->answer}",
+                $status,
+                $exception,
+            );
         }
     }
 }
