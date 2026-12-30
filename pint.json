@@ -817,7 +817,16 @@
                 "isTrue": "self",
                 "isFalse": "self",
                 "markTestSkipped": "self",
-                "isList": "self"
+                "isList": "self",
+                "containsEqual": "self",
+                "containsIdentical": "self",
+                "directoryExists": "self",
+                "fileExists": "self",
+                "greaterThan": "self",
+                "isEmpty": "self",
+                "lessThan": "self",
+                "stringEndsWith": "self",
+                "stringStartsWith": "self"
             }
         },
         "php_unit_test_class_requires_covers": false,
